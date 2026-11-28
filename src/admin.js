@@ -321,7 +321,7 @@ r.put('/settings', wrap(async (req, res) => {
     }
     if (['primary_color', 'accent_color'].includes(k) && !/^#[0-9a-f]{6}$/i.test(v)) throw bad('اللون بصيغة #RRGGBB');
     if (['cars_enabled', 'phones_enabled'].includes(k)) v = !!v;
-    if (typeof v === 'string') v = v.slice(0, 500);
+    if (typeof v === 'string') v = v.slice(0, ['about_text', 'terms_text', 'privacy_text'].includes(k) ? 8000 : 500);
     await query('INSERT INTO settings (key, value) VALUES ($1,$2) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value', [k, JSON.stringify(v)]);
     changed[k] = v;
   }

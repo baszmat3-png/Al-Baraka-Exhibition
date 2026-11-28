@@ -403,6 +403,12 @@
         <label>أقصى مبلغ شحن للعملية الواحدة<input type="number" name="max_topup" value="${esc(s.max_topup)}"></label>
         <label class="full">رسالة الشحن للعملاء<textarea name="topup_message">${esc(s.topup_message)}</textarea></label>
       </div></div>
+      <div class="card"><b>حول التطبيق والشروط والخصوصية (تظهر في صفحة حسابي)</b><div class="form" style="margin-top:12px">
+        <label>اسم صاحب التطبيق<input name="owner_name" value="${esc(s.owner_name || '')}"></label>
+        <label class="full">حول التطبيق وصاحبه<textarea name="about_text" style="min-height:120px">${esc(s.about_text || '')}</textarea></label>
+        <label class="full">شروط الاستخدام<textarea name="terms_text" style="min-height:180px">${esc(s.terms_text || '')}</textarea></label>
+        <label class="full">سياسة الخصوصية (رابطها لـ Google Play: <span dir="ltr">${esc(location.origin)}/#/privacy</span>)<textarea name="privacy_text" style="min-height:180px">${esc(s.privacy_text || '')}</textarea></label>
+      </div></div>
       <div><button class="btn primary" type="submit">حفظ كل الإعدادات</button></div></form>`;
     $('[name=currency]').value = s.currency;
     const pv = () => {

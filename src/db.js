@@ -52,6 +52,7 @@ ALTER TABLE users ADD COLUMN IF NOT EXISTS email TEXT;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS google_sub TEXT UNIQUE;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS is_review BOOLEAN NOT NULL DEFAULT FALSE;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS avatar TEXT;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS phone_verified BOOLEAN NOT NULL DEFAULT FALSE;
 
 CREATE TABLE IF NOT EXISTS images (
   id         SERIAL PRIMARY KEY,
@@ -237,7 +238,11 @@ const DEFAULT_SETTINGS = {
   max_topup: 100000,
   topup_message: 'شحن المحفظة يتم فقط عن طريق الإدارة. تواصل معنا عبر واتساب لإتمام الشحن.',
   cars_enabled: true,
-  phones_enabled: true
+  phones_enabled: true,
+  owner_name: '',
+  about_text: 'قسّطها تطبيق عراقي لبيع السيارات والموبايلات نقداً وبالأقساط الميسّرة.\nنعرض لك المنتجات بأسعار واضحة، وتقدر تحسب قسطك الشهري وتقدّم طلبك من التطبيق مباشرة، وتتابع أقساطك ومحفظتك بكل سهولة.',
+  terms_text: '١. استخدامك للتطبيق يعني موافقتك على هذه الشروط.\n٢. جميع الطلبات بالأقساط تخضع لموافقة الإدارة، وفي حال الرفض يُعاد المقدّم كاملاً إلى محفظتك.\n٣. شحن المحفظة يتم عن طريق الإدارة فقط، ولا يحق لأي طرف آخر تعديل الرصيد.\n٤. يلتزم المستخدم بتسديد الأقساط في مواعيدها المحددة في جدول الأقساط.\n٥. الأسعار والعروض قابلة للتغيير، ويُعتمد السعر وقت تأكيد الطلب.\n٦. يحق للإدارة إيقاف أي حساب يخالف الشروط أو يقدّم معلومات غير صحيحة.\n٧. يجب أن تكون معلومات الحساب (الاسم، رقم الهاتف، المحافظة) صحيحة.',
+  privacy_text: 'نحترم خصوصيتك ونحمي بياناتك.\n\nالبيانات التي نجمعها: الاسم، رقم الهاتف، المحافظة، صورة الحساب (اختيارية)، البريد الإلكتروني عند الدخول عبر Google، وسجل الطلبات والأقساط وحركات المحفظة.\n\nكيف نستخدمها: لإنشاء حسابك وتنفيذ طلباتك وإدارة أقساطك، ولإرسال رموز التحقق وتذكيرات الأقساط عبر واتساب.\n\nالمشاركة: لا نبيع بياناتك ولا نشاركها مع أي جهة إلا عند طلب قانوني.\n\nالحماية: كلمات المرور مشفّرة، والاتصال مشفّر (HTTPS).\n\nحذف الحساب: يمكنك طلب حذف حسابك وبياناتك بالتواصل مع الإدارة عبر واتساب.'
 };
 
 async function init() {

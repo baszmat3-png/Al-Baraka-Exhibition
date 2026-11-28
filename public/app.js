@@ -55,17 +55,19 @@
   /* ---------- الراوتر ---------- */
   const routes = [
     [/^#?\/?$/, home], [/^#\/p\/(\d+)$/, product], [/^#\/wallet$/, wallet], [/^#\/orders$/, orders],
-    [/^#\/orders\/(\d+)$/, orderDetail], [/^#\/account$/, account], [/^#\/login$/, login], [/^#\/register$/, register]
+    [/^#\/orders\/(\d+)$/, orderDetail], [/^#\/account$/, account], [/^#\/login$/, login], [/^#\/register$/, register],
+    [/^#\/(terms|privacy|about)$/, infoPage]
   ];
   async function router() {
     let h = location.hash || '#/';
     const isAuth = /^#\/(login|register)$/.test(h);
     // أول ما يفتح التطبيق: واجهة تسجيل الدخول لمن لم يسجّل بعد
-    if (!state.token && !isAuth) { location.replace('#/login'); return; }
+    const isPublic = /^#\/(terms|privacy|about)$/.test(h); // صفحات عامة (رابط سياسة الخصوصية لـ Google Play)
+    if (!state.token && !isAuth && !isPublic) { location.replace('#/login'); return; }
     if (state.token && isAuth) { location.replace('#/'); return; }
-    document.getElementById('tabbar').style.display = isAuth ? 'none' : '';
+    document.getElementById('tabbar').style.display = isAuth || (isPublic && !state.token) ? 'none' : '';
     view.style.paddingBottom = isAuth ? '0' : '';
-    const tab = h.startsWith('#/wallet') ? 'wallet' : h.startsWith('#/orders') ? 'orders' : (h.startsWith('#/account') || h.startsWith('#/login') || h.startsWith('#/register')) ? 'account' : 'home';
+    const tab = h.startsWith('#/wallet') ? 'wallet' : h.startsWith('#/orders') ? 'orders' : (h.startsWith('#/account') || h.startsWith('#/login') || h.startsWith('#/register') || isPublic) ? 'account' : 'home';
     document.querySelectorAll('#tabbar a').forEach((a) => a.classList.toggle('on', a.dataset.tab === tab));
     for (const [re, fn] of routes) {
       const m = h.match(re);
@@ -359,9 +361,25 @@
     });
   }
 
+  const rowIcon = {
+    user: '<svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 4-6 8-6s8 2 8 6"/></svg>',
+    phone: '<svg viewBox="0 0 24 24"><path d="M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2"/></svg>',
+    lock: '<svg viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>',
+    doc: '<svg viewBox="0 0 24 24"><path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4M9 12h6M9 16h6"/></svg>',
+    eye: '<svg viewBox="0 0 24 24"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>',
+    info: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.5"/></svg>',
+    wallet: '<svg viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="14" rx="3"/><path d="M3 10h18M16 15h2"/></svg>',
+    list: '<svg viewBox="0 0 24 24"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></svg>'
+  };
+  const chev = '<svg viewBox="0 0 24 24" class="chev"><path d="M15 6l-6 6 6 6"/></svg>';
+  const srow = (id, ic, title, sub, end) => `<button class="srow" id="${id}"><span class="sic">${rowIcon[ic]}</span>
+    <span class="col" style="gap:2px;flex:1;min-width:0;text-align:right"><b>${title}</b>${sub ? `<span class="muted small">${sub}</span>` : ''}</span>${end || chev}</button>`;
+
   async function account() {
     if (needLogin()) return;
     await refreshMe(); const u = state.user; const s = state.settings;
+    const verified = u.phone && u.phone_verified;
+    const phoneBadge = !u.phone ? '<span class="tag t-amber">أضف رقمك</span>' : verified ? '<span class="tag t-green">✓ موثّق</span>' : '<span class="tag t-red">غير موثّق</span>';
     view.innerHTML = `<div class="pad col" style="gap:14px"><span class="h1">حسابي</span>
       <div class="card row" style="padding:16px;gap:14px">
         <button id="avBtn" aria-label="تغيير الصورة" style="position:relative;border:0;background:none;padding:0;cursor:pointer;flex-shrink:0">
@@ -374,18 +392,114 @@
           <span class="muted" dir="ltr" style="text-align:right">${esc(u.phone || u.email || '')}</span>
           ${u.city ? `<span class="muted small">${icon.pin} ${esc(u.city)}</span>` : ''}</div>
       </div>
-      <button class="btn" id="editBtn">تعديل الملف الشخصي</button>
-      <div class="card" style="padding:0 16px">
-        <a class="kv" href="#/wallet"><span>المحفظة</span><b>${money(u.balance)}</b></a>
-        <a class="kv" href="#/orders"><span>طلباتي وأقساطي</span><span class="muted">›</span></a>
-        ${s.whatsapp ? `<a class="kv" target="_blank" rel="noopener" href="https://wa.me/${esc(String(s.whatsapp).replace(/\D/g, ''))}"><span>تواصل مع الدعم</span><span class="muted">واتساب ›</span></a>` : ''}
-        ${s.support_phone ? `<a class="kv" href="tel:${esc(s.support_phone)}"><span>اتصل بنا</span><span class="muted" dir="ltr">${esc(s.support_phone)}</span></a>` : ''}
-        ${u.role === 'admin' ? '<a class="kv" href="/admin"><span>لوحة التحكم</span><span class="muted">›</span></a>' : ''}
+
+      <div class="sec">معلوماتي</div>
+      <div class="card" style="padding:0 14px">
+        ${srow('rName', 'user', 'الاسم', esc(u.name))}
+        ${srow('rPhone', 'phone', 'رقم الهاتف', `<span dir="ltr">${esc(u.phone || 'لم يُضف بعد')}</span>`, `${phoneBadge}${chev}`)}
+        <label class="srow" style="cursor:default"><span class="sic">${icon.pin.replace('style="width:14px;height:14px"', '')}</span>
+          <span class="col" style="gap:6px;flex:1;min-width:0"><b>المحافظة</b>
+          <select class="input" id="govSel" style="height:44px">${govOptions(u.city)}</select></span></label>
       </div>
-      <button class="btn ghost" id="lo">تسجيل الخروج</button>
+
+      <div class="card" style="padding:0 14px">
+        ${srow('rWallet', 'wallet', 'المحفظة', '', `<b>${money(u.balance)}</b>${chev}`)}
+        ${srow('rOrders', 'list', 'طلباتي وأقساطي', '')}
+        ${s.whatsapp ? srow('rWa', 'phone', 'تواصل مع الدعم', 'واتساب') : ''}
+        ${u.role === 'admin' ? srow('rAdmin', 'lock', 'لوحة التحكم', '') : ''}
+      </div>
+
+      <div class="sec">إعدادات التطبيق</div>
+      <div class="card" style="padding:0 14px">
+        ${srow('rAbout', 'info', 'حول التطبيق وصاحبه', 'معلومات التطبيق · التواصل')}
+        ${srow('rPass', 'lock', u.has_password ? 'تغيير كلمة المرور' : 'تعيين كلمة مرور', 'تحديث كلمة المرور الخاصة بك')}
+        ${srow('rTerms', 'doc', 'شروط الاستخدام', 'عرض الشروط والأحكام')}
+        ${srow('rPrivacy', 'eye', 'الخصوصية', 'كيف نحمي بياناتك')}
+      </div>
+
+      <button class="btn accent" id="lo">تسجيل الخروج</button>
       <button class="btn ghost" id="loAll" style="color:var(--red)">تسجيل الخروج من كل الأجهزة</button></div>`;
+
+    const go = (id, fn) => { const el = $('#' + id); if (el) el.onclick = fn; };
+    go('rWallet', () => (location.hash = '#/wallet'));
+    go('rOrders', () => (location.hash = '#/orders'));
+    go('rWa', () => window.open(`https://wa.me/${String(s.whatsapp).replace(/\D/g, '')}`, '_blank', 'noopener'));
+    go('rAdmin', () => (location.href = '/admin'));
+    go('rAbout', () => (location.hash = '#/about'));
+    go('rTerms', () => (location.hash = '#/terms'));
+    go('rPrivacy', () => (location.hash = '#/privacy'));
     $('#lo').onclick = () => { logout(); toast('تم تسجيل الخروج'); };
     $('#loAll').onclick = async () => { await api('/auth/logout-all', { method: 'POST' }).catch(() => {}); logout(); };
+
+    // المحافظة: تُحفظ مباشرة عند الاختيار
+    $('#govSel').onchange = async (e) => {
+      try { state.user = await api('/me', { method: 'PUT', body: { city: e.target.value } }); toast(e.target.value ? 'تم حفظ المحافظة: ' + e.target.value : 'تم'); account(); }
+      catch (err) { toast(err.message); e.target.value = u.city || ''; }
+    };
+
+    // الاسم
+    go('rName', () => sheet(`<span class="h2">تعديل الاسم</span>
+      <form id="nf" class="col" style="gap:12px"><input class="input" name="name" required minlength="2" maxlength="80" value="${esc(u.name)}" autocomplete="name">
+      <button class="btn accent">حفظ</button></form>`, (el, close) => {
+      $('#nf', el).onsubmit = async (e) => {
+        e.preventDefault();
+        try { state.user = await api('/me', { method: 'PUT', body: { name: e.target.name.value } }); close(); toast('تم حفظ الاسم'); account(); } catch (err) { toast(err.message); }
+      };
+    }));
+
+    // رقم الهاتف + توثيق OTP
+    go('rPhone', () => {
+      const locked = u.is_review || u.role === 'admin';
+      if (locked && verified) return toast('هذا الرقم ثابت وموثّق');
+      sheet(`<span class="h2">${u.phone ? (verified ? 'تغيير رقم الهاتف' : 'توثيق رقم الهاتف') : 'إضافة رقم الهاتف'}</span>
+        <p class="muted small" style="margin:0">نرسل لك رمز تحقق (OTP) على واتساب للتأكد أن الرقم لك.</p>
+        <form id="phf" class="col" style="gap:12px">
+          <label class="field">رقم الهاتف<input class="input" name="phone" required inputmode="tel" placeholder="07xxxxxxxxx" dir="ltr"
+            value="${esc(verified ? '' : (u.phone || ''))}" autocomplete="tel" ${locked ? 'readonly style="background:#F1F5F9"' : ''}></label>
+          <label class="field" id="otpWrap" style="display:none">رمز التحقق<input class="input" name="code" inputmode="numeric" maxlength="6" dir="ltr" autocomplete="one-time-code" style="letter-spacing:6px;text-align:center;font-size:20px"></label>
+          <button class="btn accent" id="phBtn">إرسال رمز التحقق</button>
+          <button type="button" class="btn ghost" id="resend" style="display:none">إعادة إرسال الرمز</button>
+        </form>`, (el, close) => {
+        let sent = false; const btn = $('#phBtn', el);
+        const send = async () => {
+          await api('/me/phone-otp', { method: 'POST', body: { phone: $('[name=phone]', el).value } });
+          sent = true; $('#otpWrap', el).style.display = ''; $('[name=code]', el).required = true; $('[name=code]', el).focus();
+          $('[name=phone]', el).readOnly = true; btn.textContent = 'تأكيد الرمز'; $('#resend', el).style.display = '';
+          toast('أرسلنا الرمز على واتساب');
+        };
+        $('#resend', el).onclick = async () => { try { await send(); } catch (err) { toast(err.message); } };
+        $('#phf', el).onsubmit = async (e) => {
+          e.preventDefault(); btn.disabled = true;
+          try {
+            if (!sent) await send();
+            else { state.user = await api('/me/phone-verify', { method: 'POST', body: { phone: e.target.phone.value, code: e.target.code.value } }); close(); toast('تم توثيق رقمك ✓'); account(); }
+          } catch (err) { toast(err.message); }
+          btn.disabled = false;
+        };
+      });
+    });
+
+    // كلمة المرور
+    go('rPass', () => {
+      if (u.is_review) return toast('كلمة مرور حساب المراجعة تُدار من الإدارة');
+      sheet(`<span class="h2">${u.has_password ? 'تغيير كلمة المرور' : 'تعيين كلمة مرور'}</span>
+        <form id="pwf" class="col" style="gap:12px">
+          ${u.has_password ? '<label class="field">كلمة المرور الحالية<input class="input" name="current" type="password" required autocomplete="current-password"></label>' : '<p class="muted small" style="margin:0">بعدها تقدر تدخل برقم هاتفك وكلمة المرور بدل Google.</p>'}
+          <label class="field">كلمة المرور الجديدة<input class="input" name="password" type="password" required minlength="6" autocomplete="new-password"></label>
+          <label class="field">تأكيد كلمة المرور<input class="input" name="confirm" type="password" required minlength="6" autocomplete="new-password"></label>
+          <button class="btn accent">حفظ</button>
+        </form>`, (el, close) => {
+        $('#pwf', el).onsubmit = async (e) => {
+          e.preventDefault(); const d = Object.fromEntries(new FormData(e.target));
+          if (d.password !== d.confirm) return toast('كلمتا المرور غير متطابقتين');
+          try {
+            const r = await api('/me/password', { method: 'POST', body: { current: d.current, password: d.password } });
+            state.token = r.token; state.user = r.user; localStorage.setItem('token', r.token);
+            close(); toast('تم تغيير كلمة المرور'); account();
+          } catch (err) { toast(err.message); }
+        };
+      });
+    });
 
     // الصورة: اختيار صورة جديدة أو حذف الحالية
     const pick = () => $('#avFile').click();
@@ -405,33 +519,27 @@
         toast('تم تحديث الصورة'); account();
       } catch (err) { toast(err.message); }
     };
+  }
 
-    // تعديل الاسم والرقم والمحافظة
-    $('#editBtn').onclick = () => sheet(`<span class="h2">تعديل الملف الشخصي</span>
-      <form id="pf" class="col" style="gap:12px">
-        <label class="field">الاسم<input class="input" name="name" required minlength="2" maxlength="80" value="${esc(u.name)}" autocomplete="name"></label>
-        <label class="field">رقم الهاتف<input class="input" name="phone" inputmode="tel" placeholder="07xxxxxxxxx" dir="ltr" value="${esc(u.phone || '')}" autocomplete="tel"
-          ${u.is_review || u.role === 'admin' ? 'readonly style="background:#F1F5F9"' : ''}></label>
-        <label class="field">المحافظة<select class="input" name="city">${govOptions(u.city)}</select></label>
-        <label class="field" id="pcWrap" style="display:none">رمز التحقق المرسل على واتساب للرقم الجديد<input class="input" name="code" inputmode="numeric" maxlength="6" dir="ltr" autocomplete="one-time-code"></label>
-        <button class="btn accent" id="pfSave">حفظ</button>
-      </form>`, (el, close) => {
-      let otpSent = false;
-      $('#pf', el).onsubmit = async (e) => {
-        e.preventDefault(); const btn = $('#pfSave', el); btn.disabled = true;
-        const data = Object.fromEntries(new FormData(e.target));
-        const phoneChanged = data.phone && data.phone.replace(/\D/g, '') !== String(u.phone || '').replace(/\D/g, '');
-        try {
-          if (phoneChanged && state.settings.wa_otp && !otpSent) {
-            await api('/me/phone-otp', { method: 'POST', body: { phone: data.phone } });
-            otpSent = true; $('#pcWrap', el).style.display = ''; $('[name=code]', el).required = true; $('[name=code]', el).focus();
-            btn.textContent = 'تأكيد وحفظ'; btn.disabled = false; toast('أرسلنا رمز التحقق على واتساب للرقم الجديد'); return;
-          }
-          state.user = await api('/me', { method: 'PUT', body: data });
-          close(); toast('تم حفظ التعديلات'); account();
-        } catch (err) { toast(err.message); btn.disabled = false; }
-      };
-    });
+  /* ---------- حول التطبيق / الشروط / الخصوصية ---------- */
+  function infoPage(kind) {
+    const s = state.settings;
+    const titles = { about: 'حول التطبيق وصاحبه', terms: 'شروط الاستخدام', privacy: 'سياسة الخصوصية' };
+    const text = { about: s.about_text, terms: s.terms_text, privacy: s.privacy_text }[kind] || '';
+    const wa = s.whatsapp ? String(s.whatsapp).replace(/\D/g, '') : '';
+    view.innerHTML = `<div class="pad col" style="gap:14px">
+      <div class="row"><button class="iconbtn" id="backBtn" aria-label="رجوع">${icon.back}</button><span class="h2">${titles[kind]}</span></div>
+      ${kind === 'about' ? `<div class="hero" style="align-items:center;text-align:center">
+        <img src="/icon.svg" alt="" style="width:72px;height:72px;border-radius:20px">
+        <span class="big" style="font-size:24px">${esc(s.app_name)}</span><span style="color:#CBD5E1">${esc(s.tagline || '')}</span></div>` : ''}
+      <div class="card pad"><p style="white-space:pre-line;line-height:1.9;margin:0">${esc(text)}</p></div>
+      ${kind === 'about' ? `<div class="card" style="padding:0 16px">
+        ${s.owner_name ? `<div class="kv"><span class="muted">صاحب التطبيق</span><b>${esc(s.owner_name)}</b></div>` : ''}
+        ${wa ? `<a class="kv" target="_blank" rel="noopener" href="https://wa.me/${esc(wa)}"><span>واتساب</span><span class="muted" dir="ltr">+${esc(wa)}</span></a>` : ''}
+        ${s.support_phone ? `<a class="kv" href="tel:${esc(s.support_phone)}"><span>اتصل بنا</span><span class="muted" dir="ltr">${esc(s.support_phone)}</span></a>` : ''}
+        <div class="kv"><span class="muted">الإصدار</span><b>1.0</b></div></div>` : ''}
+    </div>`;
+    $('#backBtn').onclick = () => (history.length > 1 ? history.back() : (location.hash = state.token ? '#/account' : '#/login'));
   }
 
   function authForm(isReg) {
@@ -458,6 +566,7 @@
           <button class="btn">${isReg ? (st.wa_otp ? 'إرسال رمز التحقق' : 'إنشاء الحساب') : 'دخول'}</button>
         </form>
       </div>
+      ${isReg ? '<p class="muted small" style="text-align:center;margin:0">بإنشاء حساب أنت توافق على <a href="#/terms" style="color:var(--ink);font-weight:600">شروط الاستخدام</a> و<a href="#/privacy" style="color:var(--ink);font-weight:600">سياسة الخصوصية</a></p>' : ''}
       <a href="${isReg ? '#/login' : '#/register'}" class="muted" style="text-align:center;padding:8px">${isReg ? 'لديك حساب؟ <b style="color:var(--ink)">سجّل الدخول</b>' : 'ليس لديك حساب؟ <b style="color:var(--ink)">أنشئ حساباً</b>'}</a>
     </div>`;
     setupGoogle();

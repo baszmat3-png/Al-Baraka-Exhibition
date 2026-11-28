@@ -17,7 +17,7 @@ const actionLimiter = rateLimit({ windowMs: 60 * 1000, max: 30, standardHeaders:
   message: { error: 'طلبات كثيرة، انتظر قليلاً' } });
 
 const normPhone = (p) => String(p || '').replace(/[^\d+]/g, '').replace(/^\+?964/, '0');
-const publicUser = (u) => ({ id: u.id, name: u.name, phone: u.phone, email: u.email, role: u.role, balance: u.balance, city: u.city, avatar: u.avatar || null, is_review: !!u.is_review });
+const publicUser = (u) => ({ id: u.id, name: u.name, phone: u.phone, email: u.email, role: u.role, balance: u.balance, city: u.city, avatar: u.avatar || null, is_review: !!u.is_review, phone_verified: !!u.phone_verified, has_password: !!u.password_hash });
 
 /** التحقق من توكن Google على خوادم Google نفسها (لا نثق بأي بيانات من المتصفح) */
 async function verifyGoogleToken(idToken) {
@@ -37,7 +37,7 @@ async function verifyGoogleToken(idToken) {
 function publicSettings(s) {
   const keys = ['app_name', 'tagline', 'primary_color', 'accent_color', 'currency', 'currency_symbol', 'whatsapp', 'support_phone',
     'announcement', 'yearly_rate', 'zero_interest_months', 'down_options', 'month_options', 'min_down_percent', 'topup_message',
-    'cars_enabled', 'phones_enabled'];
+    'cars_enabled', 'phones_enabled', 'owner_name', 'about_text', 'terms_text', 'privacy_text'];
   return Object.fromEntries(keys.map((k) => [k, s[k]]));
 }
 
@@ -105,7 +105,8 @@ r.post('/auth/register', authLimiter, wrap(async (req, res) => {
   if (!password || String(password).length < 6) return res.status(400).json({ error: 'كلمة المرور 6 أحرف على الأقل' });
   const exists = await query('SELECT 1 FROM users WHERE phone = $1', [ph]);
   if (exists.rowCount) return res.status(400).json({ error: 'الرقم مسجّل مسبقاً' });
-  if (await wa.otpEnabled()) {
+  const otpOn = await wa.otpEnabled();
+  if (otpOn) {
     if (!code) return res.status(400).json({ error: 'أدخل رمز التحقق المرسل على واتساب', needOtp: true });
     let valid = false;
     try { valid = await wa.verifyOtp(ph, code); } catch (e) { return res.status(400).json({ error: 'تعذّر التحقق: ' + e.message }); }
@@ -113,8 +114,8 @@ r.post('/auth/register', authLimiter, wrap(async (req, res) => {
   }
   if (city && !GOVERNORATES.includes(city)) return res.status(400).json({ error: 'اختر محافظة من القائمة' });
   const hash = await bcrypt.hash(String(password), 11);
-  const { rows } = await query('INSERT INTO users(name, phone, password_hash, city) VALUES ($1,$2,$3,$4) RETURNING *',
-    [String(name).trim().slice(0, 80), ph, hash, city || null]);
+  const { rows } = await query('INSERT INTO users(name, phone, password_hash, city, phone_verified) VALUES ($1,$2,$3,$4,$5) RETURNING *',
+    [String(name).trim().slice(0, 80), ph, hash, city || null, otpOn]);
   res.json({ token: issueToken(rows[0]), user: publicUser(rows[0]) });
 }));
 
@@ -140,42 +141,66 @@ r.post('/auth/google', authLimiter, wrap(async (req, res) => {
 
 r.get('/me', requireUser, wrap(async (req, res) => res.json(publicUser(req.user))));
 
-/* ---------- تعديل الملف الشخصي: الاسم، الرقم، المحافظة ---------- */
-r.post('/me/phone-otp', requireUser, otpLimiter, wrap(async (req, res) => {
-  const ph = normPhone(req.body && req.body.phone);
-  if (req.user.is_review) return res.status(400).json({ error: 'رقم حساب المراجعة ثابت ولا يمكن تغييره' });
-  if (!/^0?7\d{9}$/.test(ph)) return res.status(400).json({ error: 'رقم هاتف عراقي غير صالح (07xxxxxxxxx)' });
-  if (ph === req.user.phone) return res.status(400).json({ error: 'هذا رقمك الحالي' });
-  const ex = await query('SELECT 1 FROM users WHERE phone = $1 AND id <> $2', [ph, req.user.id]);
-  if (ex.rowCount) return res.status(400).json({ error: 'الرقم مستخدم في حساب آخر' });
-  try { await wa.sendOtp(ph); } catch (e) { return res.status(400).json({ error: 'تعذّر إرسال الرمز: ' + e.message }); }
-  res.json({ ok: true });
-}));
-
+/* ---------- تعديل الملف الشخصي: الاسم والمحافظة ---------- */
 r.put('/me', requireUser, actionLimiter, wrap(async (req, res) => {
-  const { name, phone, city, code } = req.body || {};
+  const { name, city } = req.body || {};
   const u = req.user;
   const nm = String(name == null ? u.name : name).trim();
   if (nm.length < 2) return res.status(400).json({ error: 'الاسم قصير جداً' });
-  const gov = city == null || city === '' ? null : String(city);
+  const gov = city === undefined ? u.city : (city === null || city === '' ? null : String(city));
   if (gov && !GOVERNORATES.includes(gov)) return res.status(400).json({ error: 'اختر محافظة من القائمة' });
-  let ph = u.phone;
-  if (phone != null && String(phone).trim() !== '' && normPhone(phone) !== u.phone) {
-    if (u.is_review) return res.status(400).json({ error: 'رقم حساب المراجعة ثابت ولا يمكن تغييره' });
-    if (u.role === 'admin') return res.status(400).json({ error: 'رقم المدير يُدار من متغيرات Render (ADMIN_PHONE)' });
-    ph = normPhone(phone);
-    if (!/^0?7\d{9}$/.test(ph)) return res.status(400).json({ error: 'رقم هاتف عراقي غير صالح (07xxxxxxxxx)' });
-    const ex = await query('SELECT 1 FROM users WHERE phone = $1 AND id <> $2', [ph, u.id]);
-    if (ex.rowCount) return res.status(400).json({ error: 'الرقم مستخدم في حساب آخر' });
-    if (await wa.otpEnabled()) {
-      if (!code) return res.status(400).json({ error: 'أدخل رمز التحقق المرسل على واتساب', needOtp: true });
-      let valid = false;
-      try { valid = await wa.verifyOtp(ph, code); } catch (e) { return res.status(400).json({ error: 'تعذّر التحقق: ' + e.message }); }
-      if (!valid) return res.status(400).json({ error: 'رمز التحقق غير صحيح أو منتهي' });
-    }
-  }
-  const { rows } = await query('UPDATE users SET name = $1, phone = $2, city = $3 WHERE id = $4 RETURNING *', [nm.slice(0, 80), ph, gov, u.id]);
+  const { rows } = await query('UPDATE users SET name = $1, city = $2 WHERE id = $3 RETURNING *', [nm.slice(0, 80), gov, u.id]);
   res.json(publicUser(rows[0]));
+}));
+
+/* ---------- رقم الهاتف وتوثيقه برمز OTP عبر واتساب ---------- */
+async function checkNewPhone(u, raw) {
+  const ph = normPhone(raw);
+  const bad = (m) => { const e = new Error(m); e.status = 400; return e; };
+  if (!/^0?7\d{9}$/.test(ph)) throw bad('رقم هاتف عراقي غير صالح (07xxxxxxxxx)');
+  if (ph !== u.phone) {
+    if (u.is_review) throw bad('رقم حساب المراجعة ثابت ولا يمكن تغييره');
+    if (u.role === 'admin') throw bad('رقم المدير يُدار من متغيرات Render (ADMIN_PHONE)');
+    const ex = await query('SELECT 1 FROM users WHERE phone = $1 AND id <> $2', [ph, u.id]);
+    if (ex.rowCount) throw bad('الرقم مستخدم في حساب آخر');
+  } else if (u.phone_verified) throw bad('هذا الرقم موثّق مسبقاً');
+  return ph;
+}
+
+r.post('/me/phone-otp', requireUser, otpLimiter, wrap(async (req, res) => {
+  const ph = await checkNewPhone(req.user, req.body && req.body.phone);
+  if (!(await wa.otpEnabled())) return res.status(400).json({ error: 'التوثيق عبر واتساب غير مفعّل حالياً من الإدارة' });
+  try { await wa.sendOtp(ph); } catch (e) { return res.status(400).json({ error: 'تعذّر إرسال الرمز: ' + e.message }); }
+  res.json({ ok: true, expires_in: 300 });
+}));
+
+r.post('/me/phone-verify', requireUser, authLimiter, wrap(async (req, res) => {
+  const { phone, code } = req.body || {};
+  const ph = await checkNewPhone(req.user, phone);
+  if (!(await wa.otpEnabled())) return res.status(400).json({ error: 'التوثيق عبر واتساب غير مفعّل حالياً من الإدارة' });
+  if (!/^\d{4,8}$/.test(String(code || ''))) return res.status(400).json({ error: 'أدخل رمز التحقق' });
+  let valid = false;
+  try { valid = await wa.verifyOtp(ph, code); } catch (e) { return res.status(400).json({ error: 'تعذّر التحقق: ' + e.message }); }
+  if (!valid) return res.status(400).json({ error: 'رمز التحقق غير صحيح أو منتهي' });
+  const { rows } = await query('UPDATE users SET phone = $1, phone_verified = TRUE WHERE id = $2 RETURNING *', [ph, req.user.id]);
+  res.json(publicUser(rows[0]));
+}));
+
+/* ---------- تغيير كلمة المرور ---------- */
+r.post('/me/password', requireUser, authLimiter, wrap(async (req, res) => {
+  const { current, password } = req.body || {};
+  const u = req.user;
+  if (u.is_review) return res.status(400).json({ error: 'كلمة مرور حساب المراجعة تُدار من الإدارة' });
+  if (!password || String(password).length < 6) return res.status(400).json({ error: 'كلمة المرور الجديدة 6 أحرف على الأقل' });
+  if (u.password_hash) {
+    if (!(await bcrypt.compare(String(current || ''), u.password_hash))) return res.status(400).json({ error: 'كلمة المرور الحالية غير صحيحة' });
+  } else if (!u.phone) {
+    return res.status(400).json({ error: 'أضف رقم هاتفك ووثّقه أولاً، حتى تقدر تدخل بالرقم وكلمة المرور' });
+  }
+  const hash = await bcrypt.hash(String(password), 11);
+  // تسجيل الخروج من الأجهزة الأخرى بعد تغيير كلمة المرور، وإرجاع توكن جديد لهذا الجهاز
+  const { rows } = await query('UPDATE users SET password_hash = $1, token_version = token_version + 1 WHERE id = $2 RETURNING *', [hash, u.id]);
+  res.json({ token: issueToken(rows[0]), user: publicUser(rows[0]) });
 }));
 
 /* ---------- صورة المستخدم ---------- */
