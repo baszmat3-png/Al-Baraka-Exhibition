@@ -172,6 +172,7 @@
         <div class="topbtns"><button class="iconbtn" id="backBtn" aria-label="رجوع">${icon.back}</button></div>
         <div class="slides" id="gal">${images.length ? images.map((u) => `<div class="slide"><img src="${esc(u)}" alt="${esc(p.name)}"></div>`).join('') : `<div class="slide">${img('', p.name, p.type)}</div>`}</div>
         ${images.length > 1 ? `<span class="counter" id="gc">1 / ${images.length}</span>` : ''}
+        ${p.image_credit ? `<a class="counter" style="bottom:12px;font-weight:500" href="${esc(p.image_credit)}" target="_blank" rel="noopener">صورة توضيحية للموديل · Wikimedia</a>` : ''}
         ${p.status === 'sold' ? '<span class="badge" style="top:auto;bottom:12px">مباع</span>' : p.badge ? `<span class="badge" style="top:auto;bottom:12px">${esc(p.badge)}</span>` : ''}
       </div>
       <div class="pad col" style="gap:16px">

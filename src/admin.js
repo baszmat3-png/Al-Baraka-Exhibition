@@ -75,10 +75,17 @@ r.post('/products', wrap(async (req, res) => {
 r.put('/products/:id', wrap(async (req, res) => {
   const f = productFields(req.body || {});
   const { rows } = await query(`UPDATE products SET type=$1,name=$2,brand=$3,year=$4,mileage=$5,trim=$6,city=$7,price=$8,old_price=$9,description=$10,
-    specs=$11,images=$12,badge=$13,featured=$14,installment_allowed=$15,status=$16,sort=$17,updated_at=now() WHERE id=$18 RETURNING *`, [...f, Number(req.params.id)]);
+    specs=$11,images=$12,badge=$13,featured=$14,installment_allowed=$15,status=$16,sort=$17,updated_at=now(),
+    image_credit = CASE WHEN $12::jsonb->>0 LIKE 'https://upload.wikimedia.org/%' THEN image_credit ELSE NULL END WHERE id=$18 RETURNING *`, [...f, Number(req.params.id)]);
   if (!rows.length) throw bad('غير موجود', 404);
   await audit(req, 'product.update', { id: rows[0].id, name: rows[0].name, price: rows[0].price });
   res.json(rows[0]);
+}));
+
+r.post('/products/auto-images', wrap(async (req, res) => {
+  const out = await require('./autoimages').fillMissingImages({ onlyEmpty: true });
+  await audit(req, 'products.auto_images', { updated: out.updated, total: out.total });
+  res.json(out);
 }));
 
 r.delete('/products/:id', wrap(async (req, res) => {

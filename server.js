@@ -136,4 +136,14 @@ const PORT = process.env.PORT || 3000;
   await seedDemo();
   app.listen(PORT, () => console.log(`🚀 يعمل على المنفذ ${PORT}`));
   require('./src/whatsapp').startReminderLoop();
+  // صور توضيحية من ويكيميديا كومنز للمنتجات بلا صور — مرة واحدة عند أول تشغيل
+  setTimeout(async () => {
+    try {
+      const done = await db.query("SELECT 1 FROM settings WHERE key = 'images_wiki_v1'");
+      if (done.rowCount) return;
+      const r = await require('./src/autoimages').fillMissingImages();
+      await db.query("INSERT INTO settings (key, value) VALUES ('images_wiki_v1', 'true') ON CONFLICT DO NOTHING");
+      console.log(`🖼️ صور تلقائية: ${r.updated}/${r.total}`, r.missed.length ? 'بدون صورة: ' + r.missed.join('، ') : '');
+    } catch (e) { console.error('صور تلقائية:', e.message); }
+  }, 5000);
 })().catch((e) => { console.error(e); process.exit(1); });

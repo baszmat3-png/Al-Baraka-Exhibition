@@ -173,6 +173,7 @@ CREATE TABLE IF NOT EXISTS installments (
 );
 
 ALTER TABLE installments ADD COLUMN IF NOT EXISTS reminded_on DATE;
+ALTER TABLE products ADD COLUMN IF NOT EXISTS image_credit TEXT;
 
 CREATE TABLE IF NOT EXISTS wa_log (
   id         BIGSERIAL PRIMARY KEY,
