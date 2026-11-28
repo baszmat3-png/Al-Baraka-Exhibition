@@ -20,8 +20,7 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - uses: android-actions/setup-android@v3
-
+      # Android SDK مثبّت مسبقاً على ubuntu-latest (ANDROID_HOME)
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.11.1'
@@ -50,10 +49,12 @@ jobs:
           ARGS="-PversionCode=$VC -PversionName=1.0.$VC"
           if [ -n "$APP_URL" ]; then ARGS="$ARGS -PappUrl=$APP_URL"; fi
           if [ -n "$GOOGLE_WEB_CLIENT_ID" ]; then ARGS="$ARGS -PgoogleWebClientId=$GOOGLE_WEB_CLIENT_ID"; fi
-          gradle $ARGS assembleRelease bundleRelease --no-daemon --stacktrace
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+          gradle $ARGS assembleCustomerRelease bundleCustomerRelease assembleAdminRelease --no-daemon --stacktrace
           mkdir -p ../dist
-          cp app/build/outputs/apk/release/app-release.apk ../dist/qassitha-1.0.$VC.apk
-          cp app/build/outputs/bundle/release/app-release.aab ../dist/qassitha-1.0.$VC.aab
+          cp app/build/outputs/apk/customer/release/app-customer-release.apk ../dist/qassitha-1.0.$VC.apk
+          cp app/build/outputs/bundle/customerRelease/app-customer-release.aab ../dist/qassitha-1.0.$VC.aab
+          cp app/build/outputs/apk/admin/release/app-admin-release.apk ../dist/qassitha-admin-1.0.$VC.apk
           echo "VER=1.0.$VC" >> "$GITHUB_ENV"
 
       - uses: actions/upload-artifact@v4
@@ -69,4 +70,5 @@ jobs:
           body: |
             - **APK** للتثبيت المباشر على الهاتف
             - **AAB** للرفع على Google Play Console
+            - **admin APK** تطبيق لوحة التحكم (للإدارة فقط)
           files: dist/*

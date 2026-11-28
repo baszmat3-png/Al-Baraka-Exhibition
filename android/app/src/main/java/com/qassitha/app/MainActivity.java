@@ -116,7 +116,7 @@ public class MainActivity extends Activity {
         if (savedInstanceState != null) {
             web.restoreState(savedInstanceState);
         } else {
-            web.loadUrl(BuildConfig.APP_URL);
+            web.loadUrl(BuildConfig.APP_URL + BuildConfig.START_PATH);
         }
     }
 
@@ -182,7 +182,7 @@ public class MainActivity extends Activity {
             return false;
         }
         if (scheme.equals("retry")) {
-            web.loadUrl(BuildConfig.APP_URL);
+            web.loadUrl(BuildConfig.APP_URL + BuildConfig.START_PATH);
             return true;
         }
         if (scheme.equals("https") && appHost != null && appHost.equals(uri.getHost())) {

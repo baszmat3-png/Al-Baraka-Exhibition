@@ -24,6 +24,24 @@ android {
 
     buildFeatures {
         buildConfig true
+        resValues true
+    }
+
+    // نسختان من نفس الكود: تطبيق العملاء + تطبيق لوحة التحكم
+    flavorDimensions 'app'
+    productFlavors {
+        customer {
+            dimension 'app'
+            applicationId 'com.qassitha.app'
+            resValue 'string', 'app_name', 'قسّطها'
+            buildConfigField 'String', 'START_PATH', '"/"'
+        }
+        admin {
+            dimension 'app'
+            applicationId 'com.qassitha.admin'
+            resValue 'string', 'app_name', 'لوحة التحكم'
+            buildConfigField 'String', 'START_PATH', '"/admin"'
+        }
     }
 
     signingConfigs {
