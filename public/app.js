@@ -217,7 +217,6 @@
         <div class="topbtns"><button class="iconbtn" id="backBtn" aria-label="رجوع">${icon.back}</button></div>
         <div class="slides" id="gal">${images.length ? images.map((u, i) => `<div class="slide"><img src="${esc(u)}" alt="${esc(p.name)}" ${i ? 'loading="lazy"' : 'fetchpriority="high"'} decoding="async"></div>`).join('') : `<div class="slide">${img('', p.name, p.type)}</div>`}</div>
         ${images.length > 1 ? `<span class="counter" id="gc">1 / ${images.length}</span>` : ''}
-        ${p.image_credit ? `<a class="counter" style="bottom:12px;font-weight:500" href="${esc(p.image_credit)}" target="_blank" rel="noopener">صورة توضيحية للموديل · Wikimedia</a>` : ''}
         ${p.status === 'sold' ? '<span class="badge" style="top:auto;bottom:12px">مباع</span>' : p.badge ? `<span class="badge" style="top:auto;bottom:12px">${esc(p.badge)}</span>` : ''}
       </div>
       <div class="pad col" style="gap:16px">
@@ -240,6 +239,7 @@
         </div>` : '<div class="card pad empty">هذا المنتج غير متاح حالياً</div>'}
         ${p.description ? `<div class="card pad"><span class="h2">الوصف</span><p style="white-space:pre-line;line-height:1.8;margin:8px 0 0">${esc(p.description)}</p></div>` : ''}
         ${(p.specs || []).length ? `<div class="card pad"><span class="h2">المواصفات</span>${p.specs.map((x) => `<div class="kv"><span class="muted">${esc(x.k)}</span><b>${esc(x.v)}</b></div>`).join('')}</div>` : ''}
+        ${p.image_credit ? `<a class="muted" style="font-size:11px;text-align:center;opacity:.6" href="${esc(p.image_credit)}" target="_blank" rel="noopener">الصورة توضيحية · المصدر</a>` : ''}
         ${s.whatsapp ? `<a class="btn ghost" href="https://wa.me/${esc(String(s.whatsapp).replace(/\D/g, ''))}?text=${encodeURIComponent('استفسار عن: ' + p.name)}" target="_blank" rel="noopener">${icon.wa} استفسار عبر واتساب</a>` : ''}
       </div>
       ${p.status === 'active' ? `<div class="buybar"><div class="col" style="gap:0"><span class="muted small" id="bbLabel"></span><b style="font-size:19px" id="bbVal">—</b><span class="muted small" id="bbSub"></span></div>
