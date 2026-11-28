@@ -94,6 +94,26 @@ async function seedCatalog() {
   }
 }
 
+// حساب مراجعة Google Play: ثابت، محمي من الإيقاف، برصيد تجريبي مرة واحدة
+async function seedReview() {
+  const phone = process.env.REVIEW_PHONE, password = process.env.REVIEW_PASSWORD;
+  if (!phone || !password) return;
+  let u = (await db.query('SELECT * FROM users WHERE phone = $1', [phone])).rows[0];
+  const hash = await bcrypt.hash(password, 11);
+  if (!u) {
+    u = (await db.query(`INSERT INTO users (name, phone, password_hash, is_review, city) VALUES ('مراجع Google Play', $1, $2, true, 'بغداد') RETURNING *`, [phone, hash])).rows[0];
+    console.log('✅ تم إنشاء حساب المراجعة:', phone);
+  } else {
+    await db.query('UPDATE users SET password_hash = $1, is_review = true, blocked = false WHERE id = $2', [hash, u.id]);
+  }
+  const credit = Number(process.env.REVIEW_BALANCE || 20000);
+  const done = await db.query("SELECT 1 FROM wallet_tx WHERE idem_key = $1", ['review-credit:' + u.id]);
+  if (!done.rowCount && credit > 0) {
+    const { applyTx } = require('./src/wallet');
+    await db.tx((c) => applyTx(c, { userId: u.id, amount: credit, type: 'topup', note: 'رصيد تجريبي لحساب المراجعة', idemKey: 'review-credit:' + u.id }));
+  }
+}
+
 async function seedDemo() {
   if (process.env.SEED_DEMO !== 'true') return;
   const n = await db.query("SELECT count(*)::int AS n FROM products WHERE type = 'phone'");
@@ -111,6 +131,7 @@ const PORT = process.env.PORT || 3000;
 (async () => {
   await db.init();
   await seedAdmin();
+  await seedReview();
   await seedCatalog();
   await seedDemo();
   app.listen(PORT, () => console.log(`🚀 يعمل على المنفذ ${PORT}`));

@@ -321,7 +321,7 @@
     page.innerHTML = `<div class="toolbar"><input id="uq" placeholder="بحث بالاسم أو الهاتف" value="${esc(q)}"><button class="btn" id="us">بحث</button></div>
       <div class="tablewrap"><table><thead><tr><th>#</th><th>الاسم</th><th>الهاتف</th><th>المدينة</th><th>الرصيد</th><th>الطلبات</th><th>الصلاحية</th><th>الحالة</th><th></th></tr></thead><tbody>
       ${list.map((u) => `<tr><td>${u.id}</td><td>${esc(u.name)}</td><td dir="ltr">${esc(u.phone || u.email || '')}</td><td>${esc(u.city || '')}</td><td><b>${money(u.balance)}</b></td><td>${u.orders}</td>
-        <td>${u.role === 'admin' ? '<span class="tag t-blue">أدمن</span>' : 'مستخدم'}</td><td>${u.blocked ? '<span class="tag t-red">موقوف</span>' : '<span class="tag t-green">نشط</span>'}</td>
+        <td>${u.role === 'admin' ? '<span class="tag t-blue">أدمن</span>' : 'مستخدم'}</td><td>${u.is_review ? '<span class="tag t-blue">مراجعة Play</span>' : u.blocked ? '<span class="tag t-red">موقوف</span>' : '<span class="tag t-green">نشط</span>'}</td>
         <td><div class="actions"><button class="btn sm accent" data-wallet="${u.id}">شحن / خصم</button><button class="btn sm" data-open="${u.id}">التفاصيل</button></div></td></tr>`).join('') || '<tr><td colspan="9" class="empty">لا يوجد مستخدمون</td></tr>'}
       </tbody></table></div>`;
     $('#us').onclick = () => users($('#uq').value.trim());

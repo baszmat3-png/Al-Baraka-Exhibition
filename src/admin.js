@@ -155,7 +155,7 @@ r.delete('/codes/:id', wrap(async (req, res) => {
 /* ---------- المستخدمون والمحفظة ---------- */
 r.get('/users', wrap(async (req, res) => {
   const q = req.query.q ? `%${String(req.query.q).slice(0, 40)}%` : null;
-  const { rows } = await query(`SELECT id, name, phone, email, role, balance, blocked, city, created_at,
+  const { rows } = await query(`SELECT id, name, phone, email, role, balance, blocked, city, created_at, is_review,
       (SELECT count(*)::int FROM orders o WHERE o.user_id = u.id) AS orders
     FROM users u ${q ? 'WHERE name ILIKE $1 OR phone ILIKE $1 OR email ILIKE $1' : ''} ORDER BY id DESC LIMIT 300`, q ? [q] : []);
   res.json(rows);
@@ -199,6 +199,8 @@ r.post('/users/:id/wallet', moneyLimiter, wrap(async (req, res) => {
 r.post('/users/:id/block', wrap(async (req, res) => {
   const id = Number(req.params.id);
   if (id === req.user.id) throw bad('لا يمكنك إيقاف حسابك');
+  const rv = await query('SELECT is_review FROM users WHERE id = $1', [id]);
+  if (rv.rows[0] && rv.rows[0].is_review) throw bad('حساب مراجعة Google Play محمي ولا يمكن إيقافه');
   const { rows } = await query('UPDATE users SET blocked = NOT blocked, token_version = token_version + 1 WHERE id = $1 RETURNING blocked', [id]);
   await audit(req, 'user.block', { id, blocked: rows[0] && rows[0].blocked });
   res.json(rows[0]);
@@ -216,6 +218,8 @@ r.post('/users/:id/role', wrap(async (req, res) => {
 }));
 
 r.post('/users/:id/reset-password', wrap(async (req, res) => {
+  const rv = await query('SELECT is_review FROM users WHERE id = $1', [Number(req.params.id)]);
+  if (rv.rows[0] && rv.rows[0].is_review) throw bad('كلمة مرور حساب المراجعة تُدار من متغيرات Render (REVIEW_PASSWORD)');
   const pw = String(req.body.newPassword || '');
   if (pw.length < 6) throw bad('كلمة المرور 6 أحرف على الأقل');
   await query('UPDATE users SET password_hash = $1, token_version = token_version + 1 WHERE id = $2', [await bcrypt.hash(pw, 11), Number(req.params.id)]);
