@@ -22,7 +22,9 @@
     pin: '<svg viewBox="0 0 24 24" style="width:14px;height:14px"><path d="M12 21s-7-6-7-11a7 7 0 0 1 14 0c0 5-7 11-7 11z"/><circle cx="12" cy="10" r="2.5"/></svg>',
     wa: '<svg viewBox="0 0 24 24"><path d="M3 21l1.6-4.7A8.5 8.5 0 1 1 8 19.6z"/><path d="M9 9c0 3 3 6 6 6l1.5-1.5-2-1-1 1c-1 0-2.5-1.5-2.5-2.5l1-1-1-2z"/></svg>'
   };
-  const img = (src, alt, type) => safeUrl(src) ? `<img src="${esc(safeUrl(src))}" alt="${esc(alt)}" loading="lazy">` : `<div class="noimg">${icon[type] || icon.car}</div>`;
+  // صورة موحدة للمنتجات بلا صور — تختفي تلقائياً عند رفع صورة للمنتج
+  const placeholder = (type) => `/placeholder-${type === 'phone' ? 'phone' : 'car'}.svg`;
+  const img = (src, alt, type) => `<img src="${esc(safeUrl(src) || placeholder(type))}" alt="${esc(alt)}" loading="lazy">`;
 
   async function api(path, opts = {}) {
     const headers = { 'Content-Type': 'application/json' };

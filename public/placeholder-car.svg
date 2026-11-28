@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 500" role="img" aria-label="الصورة قريباً">
+  <defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1E293B"/><stop offset="1" stop-color="#0B1220"/></linearGradient></defs>
+  <rect width="800" height="500" fill="url(#g)"/>
+  <ellipse cx="400" cy="352" rx="250" ry="14" fill="#000" opacity=".35"/>
+  <g fill="none" stroke="#F2A93B" stroke-width="10" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M175 320h450v-46l-55-20-66-64H302l-66 64h-54l-7 20z"/>
+    <path d="M308 196l-36 58h214l-46-58z" stroke="#CBD5E1" stroke-width="7"/>
+    <path d="M400 196v58" stroke="#CBD5E1" stroke-width="7"/>
+  </g>
+  <circle cx="275" cy="324" r="36" fill="#0B1220" stroke="#F2A93B" stroke-width="10"/>
+  <circle cx="525" cy="324" r="36" fill="#0B1220" stroke="#F2A93B" stroke-width="10"/>
+  <circle cx="275" cy="324" r="11" fill="#F2A93B"/><circle cx="525" cy="324" r="11" fill="#F2A93B"/>
+  <text x="400" y="430" text-anchor="middle" font-family="IBM Plex Sans Arabic, Tahoma, sans-serif" font-size="34" font-weight="700" fill="#F8FAFC">الصورة قريباً</text>
+</svg>
