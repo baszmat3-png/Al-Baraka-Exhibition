@@ -19,7 +19,7 @@ async function loadUser(req) {
   if (!token) return null;
   try {
     const p = jwt.verify(token, JWT_SECRET);
-    const { rows } = await query('SELECT id, name, phone, email, role, balance, blocked, token_version, city, national_id, created_at FROM users WHERE id = $1', [p.uid]);
+    const { rows } = await query('SELECT id, name, phone, email, role, balance, blocked, token_version, city, avatar, is_review, national_id, created_at FROM users WHERE id = $1', [p.uid]);
     const u = rows[0];
     if (!u || u.blocked || u.token_version !== p.tv) return null;
     return u;

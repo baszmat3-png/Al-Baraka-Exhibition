@@ -338,12 +338,43 @@
   }
 
   /* ---------- الحساب ---------- */
+  const govOptions = (sel) => `<option value="">اختر المحافظة</option>` + (state.settings.governorates || [])
+    .map((g) => `<option value="${esc(g)}" ${g === sel ? 'selected' : ''}>${esc(g)}</option>`).join('');
+  const avatarHtml = (u, size) => safeUrl(u.avatar)
+    ? `<img src="${esc(safeUrl(u.avatar))}" alt="" style="width:${size}px;height:${size}px;border-radius:50%;object-fit:cover;display:block">`
+    : `<div class="dot t-blue" style="width:${size}px;height:${size}px;font-size:${Math.round(size * .4)}px">${esc((u.name || '?').slice(0, 1))}</div>`;
+
+  // تصغير الصورة على الجهاز قبل الرفع (512px JPEG) — أسرع وأخف على الإنترنت
+  function shrinkImage(file, max = 512) {
+    return new Promise((resolve, reject) => {
+      const url = URL.createObjectURL(file); const im = new Image();
+      im.onload = () => {
+        const k = Math.min(1, max / Math.max(im.width, im.height));
+        const c = document.createElement('canvas'); c.width = Math.round(im.width * k); c.height = Math.round(im.height * k);
+        c.getContext('2d').drawImage(im, 0, 0, c.width, c.height); URL.revokeObjectURL(url);
+        c.toBlob((b) => (b ? resolve(b) : reject(new Error('تعذّر قراءة الصورة'))), 'image/jpeg', 0.85);
+      };
+      im.onerror = () => { URL.revokeObjectURL(url); reject(new Error('الملف ليس صورة صالحة')); };
+      im.src = url;
+    });
+  }
+
   async function account() {
     if (needLogin()) return;
     await refreshMe(); const u = state.user; const s = state.settings;
     view.innerHTML = `<div class="pad col" style="gap:14px"><span class="h1">حسابي</span>
-      <div class="card row" style="padding:16px"><div class="dot t-blue" style="width:52px;height:52px;font-size:20px">${esc(u.name.slice(0, 1))}</div>
-        <div class="col" style="gap:0"><b>${esc(u.name)}</b><span class="muted" dir="ltr" style="text-align:right">${esc(u.phone || u.email || '')}</span></div></div>
+      <div class="card row" style="padding:16px;gap:14px">
+        <button id="avBtn" aria-label="تغيير الصورة" style="position:relative;border:0;background:none;padding:0;cursor:pointer;flex-shrink:0">
+          ${avatarHtml(u, 64)}
+          <span style="position:absolute;bottom:-2px;left:-2px;width:26px;height:26px;border-radius:50%;background:var(--accent);display:grid;place-items:center;border:2px solid #fff">
+            <svg viewBox="0 0 24 24" style="width:14px;height:14px;stroke:var(--ink)"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg></span>
+        </button>
+        <input type="file" id="avFile" accept="image/*" hidden>
+        <div class="col" style="gap:2px;min-width:0;flex:1"><b>${esc(u.name)}</b>
+          <span class="muted" dir="ltr" style="text-align:right">${esc(u.phone || u.email || '')}</span>
+          ${u.city ? `<span class="muted small">${icon.pin} ${esc(u.city)}</span>` : ''}</div>
+      </div>
+      <button class="btn" id="editBtn">تعديل الملف الشخصي</button>
       <div class="card" style="padding:0 16px">
         <a class="kv" href="#/wallet"><span>المحفظة</span><b>${money(u.balance)}</b></a>
         <a class="kv" href="#/orders"><span>طلباتي وأقساطي</span><span class="muted">›</span></a>
@@ -355,6 +386,52 @@
       <button class="btn ghost" id="loAll" style="color:var(--red)">تسجيل الخروج من كل الأجهزة</button></div>`;
     $('#lo').onclick = () => { logout(); toast('تم تسجيل الخروج'); };
     $('#loAll').onclick = async () => { await api('/auth/logout-all', { method: 'POST' }).catch(() => {}); logout(); };
+
+    // الصورة: اختيار صورة جديدة أو حذف الحالية
+    const pick = () => $('#avFile').click();
+    $('#avBtn').onclick = () => u.avatar ? sheet(`<span class="h2">صورة الحساب</span>
+        <button class="btn" id="avNew">اختيار صورة جديدة</button><button class="btn ghost" id="avDel" style="color:var(--red)">حذف الصورة</button>`, (el, close) => {
+        $('#avNew', el).onclick = () => { close(); pick(); };
+        $('#avDel', el).onclick = async () => { try { await api('/me/avatar', { method: 'DELETE' }); close(); toast('تم حذف الصورة'); account(); } catch (e) { toast(e.message); } };
+      }) : pick();
+    $('#avFile').onchange = async (e) => {
+      const f = e.target.files && e.target.files[0]; if (!f) return;
+      try {
+        toast('جارٍ رفع الصورة…');
+        const blob = await shrinkImage(f);
+        const res = await fetch('/api/me/avatar', { method: 'POST', headers: { 'Content-Type': 'image/jpeg', Authorization: 'Bearer ' + state.token }, body: blob });
+        const d = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(d.error || 'تعذّر رفع الصورة');
+        toast('تم تحديث الصورة'); account();
+      } catch (err) { toast(err.message); }
+    };
+
+    // تعديل الاسم والرقم والمحافظة
+    $('#editBtn').onclick = () => sheet(`<span class="h2">تعديل الملف الشخصي</span>
+      <form id="pf" class="col" style="gap:12px">
+        <label class="field">الاسم<input class="input" name="name" required minlength="2" maxlength="80" value="${esc(u.name)}" autocomplete="name"></label>
+        <label class="field">رقم الهاتف<input class="input" name="phone" inputmode="tel" placeholder="07xxxxxxxxx" dir="ltr" value="${esc(u.phone || '')}" autocomplete="tel"
+          ${u.is_review || u.role === 'admin' ? 'readonly style="background:#F1F5F9"' : ''}></label>
+        <label class="field">المحافظة<select class="input" name="city">${govOptions(u.city)}</select></label>
+        <label class="field" id="pcWrap" style="display:none">رمز التحقق المرسل على واتساب للرقم الجديد<input class="input" name="code" inputmode="numeric" maxlength="6" dir="ltr" autocomplete="one-time-code"></label>
+        <button class="btn accent" id="pfSave">حفظ</button>
+      </form>`, (el, close) => {
+      let otpSent = false;
+      $('#pf', el).onsubmit = async (e) => {
+        e.preventDefault(); const btn = $('#pfSave', el); btn.disabled = true;
+        const data = Object.fromEntries(new FormData(e.target));
+        const phoneChanged = data.phone && data.phone.replace(/\D/g, '') !== String(u.phone || '').replace(/\D/g, '');
+        try {
+          if (phoneChanged && state.settings.wa_otp && !otpSent) {
+            await api('/me/phone-otp', { method: 'POST', body: { phone: data.phone } });
+            otpSent = true; $('#pcWrap', el).style.display = ''; $('[name=code]', el).required = true; $('[name=code]', el).focus();
+            btn.textContent = 'تأكيد وحفظ'; btn.disabled = false; toast('أرسلنا رمز التحقق على واتساب للرقم الجديد'); return;
+          }
+          state.user = await api('/me', { method: 'PUT', body: data });
+          close(); toast('تم حفظ التعديلات'); account();
+        } catch (err) { toast(err.message); btn.disabled = false; }
+      };
+    });
   }
 
   function authForm(isReg) {
@@ -375,7 +452,7 @@
         <form id="f" class="col" style="gap:12px">
           ${isReg ? '<label class="field">الاسم الكامل<input class="input" name="name" required autocomplete="name"></label>' : ''}
           <label class="field">رقم الهاتف<input class="input" name="phone" required inputmode="tel" placeholder="07xxxxxxxxx" dir="ltr" autocomplete="tel"></label>
-          ${isReg ? '<label class="field">المدينة<input class="input" name="city" autocomplete="address-level2"></label>' : ''}
+          ${isReg ? `<label class="field">المحافظة<select class="input" name="city" required>${govOptions('')}</select></label>` : ''}
           <label class="field">كلمة المرور<input class="input" name="password" type="password" required minlength="6" autocomplete="${isReg ? 'new-password' : 'current-password'}"></label>
           ${isReg && st.wa_otp ? '<label class="field" id="codeWrap" style="display:none">رمز التحقق المرسل على واتساب<input class="input" name="code" inputmode="numeric" maxlength="6" dir="ltr" autocomplete="one-time-code"></label>' : ''}
           <button class="btn">${isReg ? (st.wa_otp ? 'إرسال رمز التحقق' : 'إنشاء الحساب') : 'دخول'}</button>

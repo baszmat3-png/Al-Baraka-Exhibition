@@ -2,7 +2,7 @@
 const express = require('express');
 const bcrypt = require('bcryptjs');
 const rateLimit = require('express-rate-limit');
-const { query, tx, getSettings } = require('./db');
+const { query, tx, getSettings, GOVERNORATES } = require('./db');
 const { issueToken, requireUser } = require('./auth');
 const { applyTx } = require('./wallet');
 const { evaluateDiscount, computePlan } = require('./pricing');
@@ -17,7 +17,7 @@ const actionLimiter = rateLimit({ windowMs: 60 * 1000, max: 30, standardHeaders:
   message: { error: 'طلبات كثيرة، انتظر قليلاً' } });
 
 const normPhone = (p) => String(p || '').replace(/[^\d+]/g, '').replace(/^\+?964/, '0');
-const publicUser = (u) => ({ id: u.id, name: u.name, phone: u.phone, email: u.email, role: u.role, balance: u.balance, city: u.city });
+const publicUser = (u) => ({ id: u.id, name: u.name, phone: u.phone, email: u.email, role: u.role, balance: u.balance, city: u.city, avatar: u.avatar || null, is_review: !!u.is_review });
 
 /** التحقق من توكن Google على خوادم Google نفسها (لا نثق بأي بيانات من المتصفح) */
 async function verifyGoogleToken(idToken) {
@@ -47,7 +47,7 @@ r.get('/bootstrap', wrap(async (req, res) => {
   const banners = await query(`SELECT id, title, image, link FROM banners
     WHERE active AND (starts_at IS NULL OR starts_at <= now()) AND (ends_at IS NULL OR ends_at >= now())
     ORDER BY sort, id`);
-  res.json({ settings: { ...publicSettings(s), google_client_id: process.env.GOOGLE_CLIENT_ID || '', wa_otp: await wa.otpEnabled() }, banners: banners.rows });
+  res.json({ settings: { ...publicSettings(s), google_client_id: process.env.GOOGLE_CLIENT_ID || '', wa_otp: await wa.otpEnabled(), governorates: GOVERNORATES }, banners: banners.rows });
 }));
 
 r.post('/banners/:id/click', wrap(async (req, res) => {
@@ -111,9 +111,10 @@ r.post('/auth/register', authLimiter, wrap(async (req, res) => {
     try { valid = await wa.verifyOtp(ph, code); } catch (e) { return res.status(400).json({ error: 'تعذّر التحقق: ' + e.message }); }
     if (!valid) return res.status(400).json({ error: 'رمز التحقق غير صحيح أو منتهي' });
   }
+  if (city && !GOVERNORATES.includes(city)) return res.status(400).json({ error: 'اختر محافظة من القائمة' });
   const hash = await bcrypt.hash(String(password), 11);
   const { rows } = await query('INSERT INTO users(name, phone, password_hash, city) VALUES ($1,$2,$3,$4) RETURNING *',
-    [String(name).trim().slice(0, 80), ph, hash, city ? String(city).slice(0, 40) : null]);
+    [String(name).trim().slice(0, 80), ph, hash, city || null]);
   res.json({ token: issueToken(rows[0]), user: publicUser(rows[0]) });
 }));
 
@@ -138,6 +139,66 @@ r.post('/auth/google', authLimiter, wrap(async (req, res) => {
 }));
 
 r.get('/me', requireUser, wrap(async (req, res) => res.json(publicUser(req.user))));
+
+/* ---------- تعديل الملف الشخصي: الاسم، الرقم، المحافظة ---------- */
+r.post('/me/phone-otp', requireUser, otpLimiter, wrap(async (req, res) => {
+  const ph = normPhone(req.body && req.body.phone);
+  if (req.user.is_review) return res.status(400).json({ error: 'رقم حساب المراجعة ثابت ولا يمكن تغييره' });
+  if (!/^0?7\d{9}$/.test(ph)) return res.status(400).json({ error: 'رقم هاتف عراقي غير صالح (07xxxxxxxxx)' });
+  if (ph === req.user.phone) return res.status(400).json({ error: 'هذا رقمك الحالي' });
+  const ex = await query('SELECT 1 FROM users WHERE phone = $1 AND id <> $2', [ph, req.user.id]);
+  if (ex.rowCount) return res.status(400).json({ error: 'الرقم مستخدم في حساب آخر' });
+  try { await wa.sendOtp(ph); } catch (e) { return res.status(400).json({ error: 'تعذّر إرسال الرمز: ' + e.message }); }
+  res.json({ ok: true });
+}));
+
+r.put('/me', requireUser, actionLimiter, wrap(async (req, res) => {
+  const { name, phone, city, code } = req.body || {};
+  const u = req.user;
+  const nm = String(name == null ? u.name : name).trim();
+  if (nm.length < 2) return res.status(400).json({ error: 'الاسم قصير جداً' });
+  const gov = city == null || city === '' ? null : String(city);
+  if (gov && !GOVERNORATES.includes(gov)) return res.status(400).json({ error: 'اختر محافظة من القائمة' });
+  let ph = u.phone;
+  if (phone != null && String(phone).trim() !== '' && normPhone(phone) !== u.phone) {
+    if (u.is_review) return res.status(400).json({ error: 'رقم حساب المراجعة ثابت ولا يمكن تغييره' });
+    if (u.role === 'admin') return res.status(400).json({ error: 'رقم المدير يُدار من متغيرات Render (ADMIN_PHONE)' });
+    ph = normPhone(phone);
+    if (!/^0?7\d{9}$/.test(ph)) return res.status(400).json({ error: 'رقم هاتف عراقي غير صالح (07xxxxxxxxx)' });
+    const ex = await query('SELECT 1 FROM users WHERE phone = $1 AND id <> $2', [ph, u.id]);
+    if (ex.rowCount) return res.status(400).json({ error: 'الرقم مستخدم في حساب آخر' });
+    if (await wa.otpEnabled()) {
+      if (!code) return res.status(400).json({ error: 'أدخل رمز التحقق المرسل على واتساب', needOtp: true });
+      let valid = false;
+      try { valid = await wa.verifyOtp(ph, code); } catch (e) { return res.status(400).json({ error: 'تعذّر التحقق: ' + e.message }); }
+      if (!valid) return res.status(400).json({ error: 'رمز التحقق غير صحيح أو منتهي' });
+    }
+  }
+  const { rows } = await query('UPDATE users SET name = $1, phone = $2, city = $3 WHERE id = $4 RETURNING *', [nm.slice(0, 80), ph, gov, u.id]);
+  res.json(publicUser(rows[0]));
+}));
+
+/* ---------- صورة المستخدم ---------- */
+r.post('/me/avatar', requireUser, actionLimiter, express.raw({ type: ['image/jpeg', 'image/png', 'image/webp'], limit: '3mb' }), wrap(async (req, res) => {
+  if (!Buffer.isBuffer(req.body) || !req.body.length) return res.status(400).json({ error: 'أرسل صورة (jpg/png/webp)' });
+  const old = req.user.avatar;
+  const url = await tx(async (c) => {
+    const im = await c.query('INSERT INTO images (mime, data) VALUES ($1,$2) RETURNING id', [req.headers['content-type'], req.body]);
+    const u = `/img/${im.rows[0].id}`;
+    await c.query('UPDATE users SET avatar = $1 WHERE id = $2', [u, req.user.id]);
+    const m = /^\/img\/(\d+)$/.exec(old || '');
+    if (m) await c.query('DELETE FROM images WHERE id = $1', [Number(m[1])]);
+    return u;
+  });
+  res.json({ avatar: url });
+}));
+
+r.delete('/me/avatar', requireUser, wrap(async (req, res) => {
+  const m = /^\/img\/(\d+)$/.exec(req.user.avatar || '');
+  await query('UPDATE users SET avatar = NULL WHERE id = $1', [req.user.id]);
+  if (m) await query('DELETE FROM images WHERE id = $1', [Number(m[1])]);
+  res.json({ ok: true });
+}));
 
 r.post('/auth/logout-all', requireUser, wrap(async (req, res) => {
   await query('UPDATE users SET token_version = token_version + 1 WHERE id = $1', [req.user.id]);

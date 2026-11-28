@@ -51,6 +51,7 @@ ALTER TABLE users ALTER COLUMN password_hash DROP NOT NULL;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS email TEXT;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS google_sub TEXT UNIQUE;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS is_review BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS avatar TEXT;
 
 CREATE TABLE IF NOT EXISTS images (
   id         SERIAL PRIMARY KEY,
@@ -253,4 +254,8 @@ async function getSettings() {
   return s;
 }
 
-module.exports = { pool, query, tx, init, getSettings, DEFAULT_SETTINGS };
+// محافظات العراق الـ19 (القائمة المنسدلة في التطبيق)
+const GOVERNORATES = ['بغداد', 'البصرة', 'نينوى', 'أربيل', 'السليمانية', 'دهوك', 'حلبجة', 'كركوك', 'الأنبار', 'ديالى',
+  'صلاح الدين', 'بابل', 'كربلاء', 'النجف', 'واسط', 'القادسية', 'ميسان', 'ذي قار', 'المثنى'];
+
+module.exports = { GOVERNORATES, pool, query, tx, init, getSettings, DEFAULT_SETTINGS };
