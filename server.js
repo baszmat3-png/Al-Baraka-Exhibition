@@ -53,6 +53,52 @@ app.get(['/api/products', '/api/bootstrap'], (req, res, next) => {
   res.json = (body) => { if (res.statusCode === 200) hot.set(k, { t: Date.now(), body: JSON.stringify(body) }); return json(body); };
   next();
 });
+// وكيل صور ويكيميديا: يجلب الصورة مرة واحدة ويخزّنها في قاعدة البيانات، ثم تُخدَم من سيرفرنا بكاش دائم.
+// أسرع للزبون (نفس النطاق + كاش سنة) ويتفادى حظر ويكيميديا للطلبات الكثيرة المتزامنة من الهواتف.
+const IMG_UA = 'AlBarakaExhibition/1.0 (https://al-baraka-exhibition.onrender.com; image cache)';
+const memImg = new Map(); const inflight = new Map(); let active = 0; const waiters = [];
+const slot = () => (active < 4 ? (active++, Promise.resolve()) : new Promise((r) => waiters.push(r)));
+const release = () => { const w = waiters.shift(); if (w) w(); else active--; };
+const cleanWiki = (u) => String(u).replace(/\?utm_[^/]*/g, '');
+async function fetchWiki(url) {
+  await slot();
+  try {
+    for (let i = 0; i < 3; i++) {
+      const r = await fetch(url, { headers: { 'User-Agent': IMG_UA }, signal: AbortSignal.timeout(15000) }).catch(() => null);
+      if (r && r.ok && /^image\//.test(r.headers.get('content-type') || '')) {
+        return { mime: r.headers.get('content-type'), data: Buffer.from(await r.arrayBuffer()) };
+      }
+      if (r && r.status === 404) return null;
+      await new Promise((ok) => setTimeout(ok, 800 * (i + 1)));
+    }
+    return null;
+  } finally { release(); }
+}
+app.get('/wimg', async (req, res, next) => {
+  try {
+    const u = cleanWiki(req.query.u || '');
+    if (!/^https:\/\/upload\.wikimedia\.org\/wikipedia\/[\w-]+\/thumb\/\w\/\w\w\/[^/?#]+\/\d+px-[^/?#]+$/.test(u)) return res.status(400).end();
+    let img = memImg.get(u);
+    if (!img) {
+      const row = (await db.query('SELECT mime, data FROM img_cache WHERE url = $1', [u])).rows[0];
+      if (row) img = row;
+      else {
+        if (!inflight.has(u)) inflight.set(u, (async () => {
+          let got = await fetchWiki(u);
+          if (!got && !/\/500px-/.test(u)) got = await fetchWiki(u.replace(/\/\d+px-([^/]+)$/, '/500px-$1')); // حجم بديل قياسي
+          if (got) await db.query('INSERT INTO img_cache (url, mime, data) VALUES ($1,$2,$3) ON CONFLICT DO NOTHING', [u, got.mime, got.data]);
+          return got;
+        })().finally(() => setTimeout(() => inflight.delete(u), 1000)));
+        img = await inflight.get(u);
+      }
+      if (!img) return res.status(404).set('Cache-Control', 'no-store').end();
+      if (memImg.size > 300) memImg.delete(memImg.keys().next().value);
+      memImg.set(u, img);
+    }
+    res.set('Content-Type', img.mime).set('Cache-Control', 'public, max-age=31536000, immutable').send(img.data);
+  } catch (e) { next(e); }
+});
+
 app.use('/api/admin', require('./src/admin'));
 app.use('/api', require('./src/api'));
 
@@ -226,6 +272,8 @@ const PORT = process.env.PORT || 3000;
     try {
       // مصغّرات أصغر (500px) لتفادي فشل التوليد عندما تكون الصورة الأصلية أصغر من 960px
       await db.query(`UPDATE products SET images = replace(images::text, '/960px-', '/500px-')::jsonb WHERE image_credit IS NOT NULL AND images::text LIKE '%/960px-%'`);
+      // تنظيف روابط ويكيميديا من ?utm_… (كانت تجعل المسار غير صحيح)
+      await db.query(`UPDATE products SET images = regexp_replace(images::text, '\\?utm_[^/"]*', '', 'g')::jsonb WHERE images::text LIKE '%?utm_%'`);
       // صور فوتوغرافية حقيقية للهواتف (بدل رسومات الشاشة المطفأة) — مرة واحدة
       if (!(await db.query("SELECT 1 FROM settings WHERE key = 'phones_commons_v1'")).rowCount) {
         const pr = await require('./src/autoimages').refreshPhoneImages();

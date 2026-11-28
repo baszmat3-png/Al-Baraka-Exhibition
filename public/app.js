@@ -46,7 +46,13 @@
   // صورة موحدة للمنتجات بلا صور — تختفي تلقائياً عند رفع صورة للمنتج
   const placeholder = (type) => `/placeholder-${type === 'phone' ? 'phone' : 'car'}.svg`;
   // مصغّر أصغر للبطاقات (330px قياسي في ويكيميديا ≈ ثلث الحجم) — الصفحة التفصيلية تبقى 500px
-  const small = (u) => String(u || '').replace(/(upload\.wikimedia\.org\/.+\/thumb\/.+\/)\d+px-([^/]+)$/, '$1330px-$2');
+  // صور ويكيميديا تمر عبر سيرفرنا (/wimg) المخزّن مؤقتاً: أسرع ولا تُحظر
+  const wimg = (u, w) => {
+    u = String(u || '').replace(/\?utm_[^/]*/g, '');
+    const m = u.match(/^(https:\/\/upload\.wikimedia\.org\/wikipedia\/[\w-]+\/thumb\/\w\/\w\w\/([^/]+))\/\d+px-[^/]+$/);
+    return m ? '/wimg?u=' + encodeURIComponent(`${m[1]}/${w}px-${m[2]}`) : u;
+  };
+  const small = (u) => wimg(u, 330);
   let imgN = 0; // أول 4 صور تُحمَّل فوراً بأولوية عالية، والباقي عند الاقتراب منها
   const img = (src, alt, type) => {
     const eager = imgN++ < 4;
@@ -210,7 +216,7 @@
     const s = state.settings;
     const downs = (s.down_options || []).map(Number); const months = (s.month_options || []).map(Number);
     const st = { plan: p.installment_allowed ? 'installment' : 'cash', down: downs[1] || downs[0], months: months[1] || months[0], code: '' };
-    const images = (p.images || []).map(safeUrl).filter(Boolean);
+    const images = (p.images || []).map(safeUrl).filter(Boolean).map((u) => wimg(u, 500));
     const specs = [['السنة', p.year], [p.type === 'car' ? 'العداد' : 'السعة', p.mileage || (p.type === 'phone' ? p.trim : '')], ['الفئة', p.type === 'car' ? p.trim : p.brand], ['المدينة', p.city]].filter((x) => x[1]);
     view.innerHTML = `
       <div class="gallery">
