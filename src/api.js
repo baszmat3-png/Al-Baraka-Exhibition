@@ -60,9 +60,10 @@ r.post('/banners/:id/click', wrap(async (req, res) => {
 }));
 
 r.get('/products', wrap(async (req, res) => {
-  const { type, q, featured } = req.query;
+  const { type, q, featured, source } = req.query;
   const params = [];
-  let where = "status = 'active'";
+  // معرض المستخدمين قسم منفصل: المتجر يعرض منتجات المعرض فقط، و source=users يعرض عروض المستخدمين فقط
+  let where = "status = 'active' AND owner_id IS " + (source === 'users' ? 'NOT NULL' : 'NULL');
   if (type === 'car' || type === 'phone') { params.push(type); where += ` AND type = $${params.length}`; }
   if (featured === '1') where += ' AND featured';
   if (q) { params.push(`%${String(q).slice(0, 60)}%`); where += ` AND (name ILIKE $${params.length} OR brand ILIKE $${params.length} OR city ILIKE $${params.length})`; }

@@ -32,7 +32,7 @@ svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.9;stroke
 label.field{display:flex;flex-direction:column;gap:6px;font-size:13px;font-weight:500;color:#334155}
 .search{display:flex;align-items:center;gap:10px;height:48px;padding:0 14px;background:#fff;border-radius:14px;border:1px solid #E2E8F0;flex:1}
 .search input{border:0;outline:0;flex:1;min-width:0;background:transparent}
-.seg{display:grid;grid-template-columns:repeat(2,1fr);gap:6px;padding:5px;background:#E5E7EB;border-radius:16px}
+.seg{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;gap:6px;padding:5px;background:#E5E7EB;border-radius:16px}
 .seg button{height:44px;border:0;border-radius:12px;background:transparent;color:var(--muted);font-weight:500;display:flex;align-items:center;justify-content:center;gap:8px}
 .seg button.on{background:#fff;color:var(--ink);font-weight:600;box-shadow:0 1px 2px rgba(15,23,42,.08)}
 .announce{background:var(--ink);color:#fff;border-radius:14px;padding:10px 14px;font-size:13px;display:flex;gap:8px;align-items:center}
@@ -118,3 +118,4 @@ label.field{display:flex;flex-direction:column;gap:6px;font-size:13px;font-weigh
 .ph,.slide{background:linear-gradient(110deg,#EEF1F5 30%,#F7F8FA 50%,#EEF1F5 70%);background-size:200% 100%;animation:shim 1.2s linear infinite}
 .ph img,.slide img{background:transparent}
 @keyframes shim{to{background-position:-200% 0}}
+.seg button{font-size:14px;line-height:1.2;padding:0 4px;text-align:center}.seg button svg{width:18px;height:18px;flex-shrink:0}

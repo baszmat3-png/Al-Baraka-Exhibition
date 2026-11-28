@@ -130,11 +130,12 @@
       ${state.banners.length ? `<div class="slider" id="slider"><div class="slides">${state.banners.map((b) => `
         <button class="slide" data-banner="${b.id}" aria-label="${esc(b.title || 'إعلان')}">${img(b.image, b.title || 'إعلان')}${b.title ? `<span class="cap">${esc(b.title)}</span>` : ''}</button>`).join('')}
         </div><div class="dots">${state.banners.map((_, i) => `<span class="${i ? '' : 'on'}"></span>`).join('')}</div></div>` : ''}
-      ${s.cars_enabled && s.phones_enabled ? `<div class="pad" style="padding-bottom:4px"><div class="seg" role="tablist">
-        <button data-tab="car" class="${state.tab === 'car' ? 'on' : ''}">${icon.car}سيارات</button>
-        <button data-tab="phone" class="${state.tab === 'phone' ? 'on' : ''}">${icon.phone}موبايلات</button></div></div>` : ''}
+      <div class="pad" style="padding-bottom:4px"><div class="seg" role="tablist">
+        ${s.cars_enabled ? `<button data-tab="car" class="${state.tab === 'car' ? 'on' : ''}">${icon.car}سيارات</button>` : ''}
+        ${s.phones_enabled ? `<button data-tab="phone" class="${state.tab === 'phone' ? 'on' : ''}">${icon.phone}موبايلات</button>` : ''}
+        <button data-tab="users" class="${state.tab === 'users' ? 'on' : ''}">${rowIcon.user}معرض المستخدمين</button></div></div>
       <div class="pad" style="padding-top:6px;padding-bottom:4px"><a class="card row between" href="#/sell" style="padding:12px 14px;gap:10px;border:1.5px dashed #CBD5E1;box-shadow:none">
-        <span class="col" style="gap:0"><b>لديك ${state.tab === 'phone' ? 'هاتف' : 'سيارة'} للبيع؟</b><span class="muted small">اعرضها في المتجر مع صورها وتفاصيلها</span></span>
+        <span class="col" style="gap:0"><b>لديك ${state.tab === 'phone' ? 'هاتف' : state.tab === 'users' ? 'سيارة أو هاتف' : 'سيارة'} للبيع؟</b><span class="muted small">اعرضها في المتجر مع صورها وتفاصيلها</span></span>
         <span class="btn accent" style="width:auto;height:40px;padding:0 14px">+ اعرض</span></a></div>
       <div id="list"><div class="pad col" style="gap:10px">${'<div class="skel" style="height:134px"></div>'.repeat(4)}</div></div>`;
 
@@ -168,7 +169,7 @@
   async function loadList() {
     const list = $('#list'); if (!list) return;
     const type = state.tab;
-    const key = `/products?type=${type}${state.q ? '&q=' + encodeURIComponent(state.q) : ''}`;
+    const key = (type === 'users' ? '/products?source=users' : `/products?type=${type}`) + (state.q ? '&q=' + encodeURIComponent(state.q) : '');
     // عرض فوري من الذاكرة ثم تحديث صامت من السيرفر (stale-while-revalidate)
     const cached = listCache.get(key);
     if (cached) { renderList(list, type, cached); }
@@ -184,7 +185,17 @@
 
   function renderList(list, type, items) {
     imgN = 0;
-    if (!items.length) { list.innerHTML = '<div class="empty">لا توجد منتجات حالياً</div>'; return; }
+    if (!items.length) { list.innerHTML = type === 'users' ? '<div class="empty">لا توجد عروض من المستخدمين بعد — كن أول من يعرض سيارته أو هاتفه</div>' : '<div class="empty">لا توجد منتجات حالياً</div>'; return; }
+    if (type === 'users') {
+      list.innerHTML = `<div class="pad row between" style="padding-bottom:8px"><span class="h2">${state.q ? 'نتائج البحث' : 'معروضات المستخدمين'}</span><span class="muted small">${items.length} عرض</span></div>
+        <div class="col" style="padding:0 18px;gap:10px">${items.map((p) => `
+          <a class="card lcard" href="#/p/${p.id}"><div class="ph">${img(p.images[0], p.name, p.type)}</div>
+          <div class="body"><span class="name">${esc(p.name)}</span>
+          <div class="chips"><span class="chip">${p.type === 'phone' ? 'هاتف' : 'سيارة'}</span>${[p.year, p.mileage, p.trim].filter(Boolean).map((c) => `<span class="chip">${esc(c)}</span>`).join('')}</div>
+          <div class="row between" style="margin-top:auto;align-items:flex-end"><div class="col" style="gap:0"><span class="price">${money(p.price)}</span>
+          <span class="muted small">${p.city ? icon.pin + ' ' + esc(p.city) : ''}</span></div>${p.installment_allowed ? `<span class="mpill">${money(estMonthly(p.price).value)} / شهر</span>` : '<span class="mpill">نقداً</span>'}</div></div></a>`).join('')}</div>`;
+      return;
+    }
     const featured = items.filter((p) => p.featured);
     const est = (p) => p.installment_allowed ? `<span class="mpill">${money(estMonthly(p.price).value)} / شهر</span>` : '<span class="mpill">نقداً</span>';
     const head = estMonthly(1);
