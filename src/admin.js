@@ -319,6 +319,15 @@ r.put('/settings', wrap(async (req, res) => {
   for (const k of allowed) {
     if (!(k in b)) continue;
     let v = b[k];
+    if (k === 'installment_plans') {
+      if (!Array.isArray(v)) throw bad('خطط التقسيط غير صالحة');
+      const seen = new Set();
+      v = v.map((p) => ({ months: Math.round(Number(p.months)), percent: Math.round(Number(p.percent) * 100) / 100, active: p.active !== false }))
+        .filter((p) => p.months > 0 && p.months <= 120 && p.percent >= 0 && p.percent <= 500)
+        .filter((p) => (seen.has(p.months) ? false : seen.add(p.months)))
+        .sort((a, b) => a.months - b.months);
+      if (v.length && !v.some((p) => p.active)) throw bad('فعّل خطة واحدة على الأقل');
+    }
     if (['down_options', 'month_options'].includes(k)) {
       v = (Array.isArray(v) ? v : String(v).split(',')).map(Number).filter((x) => x > 0 && x <= 120);
       if (!v.length) throw bad('قائمة الخيارات فارغة');

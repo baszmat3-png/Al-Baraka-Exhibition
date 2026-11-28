@@ -413,7 +413,10 @@
         <label>بدون فوائد حتى (شهر) — 0 للإلغاء<input type="number" min="0" name="zero_interest_months" value="${esc(s.zero_interest_months)}"></label>
         <div class="full card" id="tierPreview" style="background:#F8FAFC"></div>
         <label>خيارات الدفعة الأولى % (مفصولة بفاصلة)<input name="down_options" value="${esc((s.down_options || []).join(','))}" dir="ltr"></label>
-        <label>خيارات المدة بالأشهر<input name="month_options" value="${esc((s.month_options || []).join(','))}" dir="ltr"></label>
+        <div class="full"><b>📅 خطط التقسيط (الأشهر وفائدتها)</b><p class="muted" style="margin:4px 0 10px">العميل يرى المدد المفعّلة فقط. النسبة هي الفائدة الكلية على المبلغ بعد الدفعة الأولى.</p>
+          <div class="tablewrap"><table style="min-width:0"><thead><tr><th>عدد الأشهر</th><th>الفائدة الكلية %</th><th>مثال: 10,000 بمقدّم 20%</th><th>مفعّلة</th><th></th></tr></thead><tbody id="plansBody"></tbody></table></div>
+          <div class="toolbar" style="margin-top:10px"><button type="button" class="btn sm" id="addPlan">+ إضافة مدة</button><button type="button" class="btn sm" id="fillTiers">ملء النسب من الشرائح أدناه</button></div></div>
+        <input type="hidden" name="month_options" value="${esc((s.month_options || []).join(','))}">
         <label>أقل دفعة أولى %<input type="number" name="min_down_percent" value="${esc(s.min_down_percent)}"></label>
       </div></div>
       <div class="card"><b>المحفظة والتواصل</b><div class="form" style="margin-top:12px">
@@ -436,15 +439,46 @@
         <div style="padding:10px 14px;background:#F3F4F6;font-size:13px"><b style="color:${esc(f.accent_color)}">●</b> ${esc(f.announcement)}</div>`;
     };
     const tierPv = () => {
-      const f = formData($('#sf')); const opts = String(f.month_options || '').split(',').map(Number).filter((x) => x > 0);
+      const f = formData($('#sf')); const opts = (window.__getPlans ? window.__getPlans().map((p) => Number(p.months)) : String(f.month_options || '').split(',').map(Number)).filter((x) => x > 0);
       const pct = (m) => (m <= Number(f.zero_interest_months || 0) ? 0 : Math.min(m, Number(f.tier1_months)) * Number(f.tier1_percent) + Math.max(0, m - Number(f.tier1_months)) * Number(f.tier2_percent));
       $('#tierPreview').innerHTML = '<b>معاينة الفائدة الكلية على المبلغ المموَّل:</b><div class="toolbar" style="margin-top:8px">' +
         opts.map((m) => `<span class="tag t-blue">${m} شهر ← ${Math.round(pct(m) * 100) / 100}%</span>`).join('') + '</div>';
     };
+    // ---- جدول خطط التقسيط
+    let plans = (Array.isArray(s.installment_plans) && s.installment_plans.length ? s.installment_plans
+      : (s.month_options || []).map((m) => ({ months: m, percent: 0, active: true }))).map((p) => ({ ...p }));
+    const tierCalc = (m) => { const f = formData($('#sf')); return m <= Number(f.zero_interest_months || 0) ? 0
+      : Math.round((Math.min(m, Number(f.tier1_months)) * Number(f.tier1_percent) + Math.max(0, m - Number(f.tier1_months)) * Number(f.tier2_percent)) * 100) / 100; };
+    if (!(Array.isArray(s.installment_plans) && s.installment_plans.length)) plans.forEach((p) => { p.percent = tierCalc(p.months); });
+    const paintPlans = () => {
+      $('#plansBody').innerHTML = plans.map((p, i) => {
+        const total = 8000 * (1 + Number(p.percent || 0) / 100), mo = p.months ? total / p.months : 0;
+        return `<tr><td><input type="number" min="1" max="120" data-pm="${i}" value="${esc(p.months)}" style="width:90px"></td>
+          <td><input type="number" step="0.1" min="0" data-pp="${i}" value="${esc(p.percent)}" style="width:100px"></td>
+          <td><small>${money(mo)} × ${esc(p.months)}<br>الإجمالي ${money(total + 2000)}</small></td>
+          <td><input type="checkbox" data-pa="${i}" ${p.active !== false ? 'checked' : ''}></td>
+          <td><button type="button" class="btn sm danger" data-pd="${i}">✕</button></td></tr>`;
+      }).join('') || '<tr><td colspan="5" class="empty">أضف مدة واحدة على الأقل</td></tr>';
+      page.querySelectorAll('[data-pm]').forEach((el) => el.onchange = () => { plans[el.dataset.pm].months = Number(el.value); paintPlans(); });
+      page.querySelectorAll('[data-pp]').forEach((el) => el.onchange = () => { plans[el.dataset.pp].percent = Number(el.value); paintPlans(); });
+      page.querySelectorAll('[data-pa]').forEach((el) => el.onchange = () => { plans[el.dataset.pa].active = el.checked; });
+      page.querySelectorAll('[data-pd]').forEach((el) => el.onclick = () => { plans.splice(Number(el.dataset.pd), 1); paintPlans(); });
+    };
+    $('#addPlan').onclick = () => { const last = plans[plans.length - 1]; const m = last ? last.months + 6 : 6; plans.push({ months: m, percent: tierCalc(m), active: true }); paintPlans(); };
+    $('#fillTiers').onclick = () => { plans.forEach((p) => { p.percent = tierCalc(p.months); }); paintPlans(); toast('تم حساب النسب من الشرائح'); };
+    paintPlans();
+    window.__getPlans = () => plans;
     $('#sf').oninput = () => { pv(); tierPv(); }; pv(); tierPv();
     $('#sf').onsubmit = async (e) => {
       e.preventDefault();
-      try { settings = await api('/admin/settings', { method: 'PUT', body: formData(e.target) }); toast('تم حفظ الإعدادات — تظهر في التطبيق فوراً'); start(); }
+      const body = formData(e.target);
+      if (window.__getPlans) {
+        const pl = window.__getPlans().filter((p) => Number(p.months) > 0);
+        body.installment_plans = pl;
+        const act = pl.filter((p) => p.active !== false).map((p) => p.months);
+        if (act.length) body.month_options = act.join(',');
+      }
+      try { settings = await api('/admin/settings', { method: 'PUT', body }); toast('تم حفظ الإعدادات — تظهر في التطبيق فوراً'); start(); }
       catch (err) { toast(err.message); }
     };
   }

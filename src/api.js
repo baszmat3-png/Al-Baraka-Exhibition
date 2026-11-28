@@ -35,6 +35,10 @@ async function verifyGoogleToken(idToken) {
 }
 
 function publicSettings(s) {
+  const plans = require('./pricing').effectivePlans(s);
+  return { ...publicSettingsRaw(s), installment_plans: plans, month_options: plans.map((p) => p.months) };
+}
+function publicSettingsRaw(s) {
   const keys = ['app_name', 'tagline', 'primary_color', 'accent_color', 'currency', 'currency_symbol', 'whatsapp', 'support_phone',
     'announcement', 'yearly_rate', 'zero_interest_months', 'tier1_percent', 'tier1_months', 'tier2_percent', 'down_options', 'month_options', 'min_down_percent', 'topup_message',
     'cars_enabled', 'phones_enabled', 'owner_name', 'about_text', 'terms_text', 'privacy_text'];

@@ -59,11 +59,11 @@
   // قسط تقديري للبطاقات (الحساب الرسمي على السيرفر)
   function estMonthly(price) {
     const s = state.settings;
-    const months = Math.max(...(s.month_options || [24]).map(Number).filter((m) => m <= 24), (s.month_options || [24])[0]);
+    const plans = (s.installment_plans || []).length ? s.installment_plans : [{ months: 24, percent: 0 }];
+    // البطاقات تعرض أطول خطة حتى 24 شهراً (أو أقصرها إن كانت كلها أطول)
+    const pick = plans.filter((p) => p.months <= 24).pop() || plans[0];
     const down = Number((s.down_options || [20])[1] || (s.down_options || [20])[0]) / 100;
-    const t1m = Number(s.tier1_months ?? 5), pct = months <= Number(s.zero_interest_months || 0) ? 0
-      : Math.min(months, t1m) * Number(s.tier1_percent ?? 5) + Math.max(0, months - t1m) * Number(s.tier2_percent ?? 3);
-    return { value: price * (1 - down) * (1 + pct / 100) / months, months, down: down * 100 };
+    return { value: price * (1 - down) * (1 + Number(pick.percent) / 100) / pick.months, months: pick.months, down: down * 100 };
   }
 
   /* ---------- الراوتر ---------- */
@@ -201,7 +201,7 @@
           ${p.installment_allowed ? `<div class="seg"><button data-plan="installment">بالأقساط</button><button data-plan="cash">نقداً</button></div>` : ''}
           <div id="instOpts" class="col" style="gap:12px">
             <div class="col"><span class="muted" style="font-weight:500;color:#334155">الدفعة الأولى</span><div class="opts">${downs.map((d) => `<button class="opt" data-down="${d}">${d}%</button>`).join('')}</div></div>
-            <div class="col"><span class="muted" style="font-weight:500;color:#334155">مدة التقسيط</span><div class="opts">${months.map((m) => `<button class="opt" data-months="${m}">${m} شهر</button>`).join('')}</div></div>
+            <div class="col"><span class="muted" style="font-weight:500;color:#334155">مدة التقسيط</span><div class="opts">${months.map((m) => { const pl = (s.installment_plans || []).find((x) => x.months === m); return `<button class="opt" data-months="${m}" style="height:auto;min-height:44px;padding:6px 2px;line-height:1.3">${m} شهر${pl ? `<br><small style="opacity:.75;font-size:11px">فائدة ${pl.percent}%</small>` : ''}</button>`; }).join('')}</div></div>
           </div>
           <div class="row"><input class="input" id="code" placeholder="كود الخصم (اختياري)" style="text-transform:uppercase" aria-label="كود الخصم"><button class="btn ghost" id="applyCode" style="width:auto">تطبيق</button></div>
           <div id="codeMsg" class="small"></div>

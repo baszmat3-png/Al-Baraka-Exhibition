@@ -36,7 +36,23 @@ async function evaluateDiscount(db, { code, userId, product, lock = false }) {
  * أول tier1_months شهر × tier1_percent  +  باقي الأشهر × tier2_percent
  * (افتراضياً 5% شهرياً لأول 5 أشهر = 25%، ثم 3% لكل شهر بعدها). بدون فوائد حتى zero_interest_months إن ضُبط.
  */
+/** الخطط الفعّالة: من جدول الخطط إن وُجد، وإلا من month_options + الشرائح */
+function effectivePlans(settings) {
+  const plans = Array.isArray(settings.installment_plans) ? settings.installment_plans : [];
+  const active = plans.filter((p) => p && p.active !== false && Number(p.months) > 0)
+    .map((p) => ({ months: Number(p.months), percent: Math.max(0, Number(p.percent) || 0) }));
+  if (active.length) return active.sort((a, b) => a.months - b.months);
+  return (settings.month_options || []).map(Number).filter((m) => m > 0)
+    .map((m) => ({ months: m, percent: tierPercent(settings, m) }));
+}
+
 function markupPercent(settings, months) {
+  months = Number(months) || 0;
+  const plan = effectivePlans(settings).find((p) => p.months === months);
+  return plan ? plan.percent : tierPercent(settings, months);
+}
+
+function tierPercent(settings, months) {
   months = Number(months) || 0;
   if (months <= Number(settings.zero_interest_months || 0)) return 0;
   const t1m = Math.max(0, Number(settings.tier1_months ?? 5));
@@ -54,7 +70,7 @@ function computePlan(settings, { price, discount = 0, plan, downPercent, months 
     return { plan, price: fromCents(priceC), discount: fromCents(discC), total: fromCents(net), down: fromCents(net), months: 0, monthly: '0.00', schedule: [] };
   }
   const downs = (settings.down_options || []).map(Number);
-  const monthsOpts = (settings.month_options || []).map(Number);
+  const monthsOpts = effectivePlans(settings).map((p) => p.months);
   downPercent = Number(downPercent); months = Number(months);
   if (!downs.includes(downPercent)) throw new PricingError('نسبة الدفعة الأولى غير متاحة');
   if (!monthsOpts.includes(months)) throw new PricingError('مدة التقسيط غير متاحة');
@@ -78,4 +94,4 @@ function computePlan(settings, { price, discount = 0, plan, downPercent, months 
   };
 }
 
-module.exports = { evaluateDiscount, computePlan, markupPercent, PricingError };
+module.exports = { evaluateDiscount, computePlan, markupPercent, effectivePlans, PricingError };

@@ -239,6 +239,8 @@ const DEFAULT_SETTINGS = {
   tier2_percent: 3,
   down_options: [10, 20, 30, 40],
   month_options: [12, 24, 36, 48],
+  // خطط التقسيط من لوحة التحكم: لكل مدة نسبة فائدتها الكلية. إن وُجدت تتقدّم على month_options والشرائح
+  installment_plans: [],
   min_down_percent: 10,
   max_topup: 100000,
   topup_message: 'شحن المحفظة يتم فقط عن طريق الإدارة. تواصل معنا عبر واتساب لإتمام الشحن.',
