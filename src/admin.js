@@ -60,7 +60,8 @@ function productFields(b) {
 }
 
 r.get('/products', wrap(async (req, res) => {
-  const { rows } = await query('SELECT * FROM products ORDER BY sort, id DESC');
+  const { rows } = await query(`SELECT p.*, u.name AS owner_name, u.phone AS owner_phone FROM products p LEFT JOIN users u ON u.id = p.owner_id
+    ORDER BY (p.approval = 'pending') DESC NULLS LAST, p.sort, p.id DESC`);
   res.json(rows);
 }));
 
@@ -76,10 +77,36 @@ r.put('/products/:id', wrap(async (req, res) => {
   const f = productFields(req.body || {});
   const { rows } = await query(`UPDATE products SET type=$1,name=$2,brand=$3,year=$4,mileage=$5,trim=$6,city=$7,price=$8,old_price=$9,description=$10,
     specs=$11,images=$12,badge=$13,featured=$14,installment_allowed=$15,status=$16,sort=$17,updated_at=now(),
+    approval = CASE WHEN approval = 'pending' AND $16 = 'active' THEN 'approved' ELSE approval END,
     image_credit = CASE WHEN $12::jsonb->>0 LIKE 'https://upload.wikimedia.org/%' THEN image_credit ELSE NULL END WHERE id=$18 RETURNING *`, [...f, Number(req.params.id)]);
   if (!rows.length) throw bad('غير موجود', 404);
   await audit(req, 'product.update', { id: rows[0].id, name: rows[0].name, price: rows[0].price });
   res.json(rows[0]);
+}));
+
+// عروض المستخدمين: موافقة / رفض
+async function waSend(phone, msg) {
+  const w = require('./whatsapp'); const cfg = await w.waConfig();
+  if (cfg.wa_enabled && cfg.wa_api_key) await w.sendRaw(cfg, phone, msg, 'listing');
+}
+r.post('/products/:id/approve', wrap(async (req, res) => {
+  const { rows } = await query(`UPDATE products SET approval='approved', reject_reason=NULL, status='active', updated_at=now()
+    WHERE id=$1 AND owner_id IS NOT NULL RETURNING id, name, owner_id`, [Number(req.params.id)]);
+  if (!rows.length) throw bad('غير موجود', 404);
+  const u = (await query('SELECT name, phone FROM users WHERE id = $1', [rows[0].owner_id])).rows[0];
+  if (u && u.phone) waSend(u.phone, `مرحباً ${u.name} 👋\nتمت الموافقة على عرضك «${rows[0].name}» وهو الآن ظاهر في المتجر.`).catch(() => {});
+  await audit(req, 'listing.approve', { id: rows[0].id, name: rows[0].name });
+  res.json({ ok: true });
+}));
+r.post('/products/:id/reject', wrap(async (req, res) => {
+  const reason = str((req.body || {}).reason, 300);
+  const { rows } = await query(`UPDATE products SET approval='rejected', reject_reason=$2, status='hidden', updated_at=now()
+    WHERE id=$1 AND owner_id IS NOT NULL RETURNING id, name, owner_id`, [Number(req.params.id), reason]);
+  if (!rows.length) throw bad('غير موجود', 404);
+  const u = (await query('SELECT name, phone FROM users WHERE id = $1', [rows[0].owner_id])).rows[0];
+  if (u && u.phone) waSend(u.phone, `مرحباً ${u.name}\nلم تتم الموافقة على عرضك «${rows[0].name}».${reason ? '\nالسبب: ' + reason : ''}\nيمكنك تعديله وإعادة إرساله من التطبيق.`).catch(() => {});
+  await audit(req, 'listing.reject', { id: rows[0].id, reason });
+  res.json({ ok: true });
 }));
 
 r.post('/products/auto-images', wrap(async (req, res) => {

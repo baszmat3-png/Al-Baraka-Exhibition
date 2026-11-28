@@ -91,6 +91,11 @@ CREATE TABLE IF NOT EXISTS products (
   updated_at         TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
+ALTER TABLE images ADD COLUMN IF NOT EXISTS owner_id INT;
+ALTER TABLE products ADD COLUMN IF NOT EXISTS owner_id INT REFERENCES users(id);
+ALTER TABLE products ADD COLUMN IF NOT EXISTS approval TEXT;
+ALTER TABLE products ADD COLUMN IF NOT EXISTS reject_reason TEXT;
+
 CREATE TABLE IF NOT EXISTS banners (
   id        SERIAL PRIMARY KEY,
   title     TEXT,

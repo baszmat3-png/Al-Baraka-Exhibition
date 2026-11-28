@@ -92,7 +92,7 @@
   const routes = [
     [/^#?\/?$/, home], [/^#\/p\/(\d+)$/, product], [/^#\/wallet$/, wallet], [/^#\/orders$/, orders],
     [/^#\/orders\/(\d+)$/, orderDetail], [/^#\/account$/, account], [/^#\/login$/, login], [/^#\/register$/, register],
-    [/^#\/(terms|privacy|about)$/, infoPage]
+    [/^#\/(terms|privacy|about)$/, infoPage], [/^#\/sell$/, myListings], [/^#\/sell\/(new|\d+)$/, listingForm]
   ];
   async function router() {
     let h = location.hash || '#/';
@@ -133,6 +133,9 @@
       ${s.cars_enabled && s.phones_enabled ? `<div class="pad" style="padding-bottom:4px"><div class="seg" role="tablist">
         <button data-tab="car" class="${state.tab === 'car' ? 'on' : ''}">${icon.car}سيارات</button>
         <button data-tab="phone" class="${state.tab === 'phone' ? 'on' : ''}">${icon.phone}موبايلات</button></div></div>` : ''}
+      <div class="pad" style="padding-top:6px;padding-bottom:4px"><a class="card row between" href="#/sell" style="padding:12px 14px;gap:10px;border:1.5px dashed #CBD5E1;box-shadow:none">
+        <span class="col" style="gap:0"><b>لديك ${state.tab === 'phone' ? 'هاتف' : 'سيارة'} للبيع؟</b><span class="muted small">اعرضها في المتجر مع صورها وتفاصيلها</span></span>
+        <span class="btn accent" style="width:auto;height:40px;padding:0 14px">+ اعرض</span></a></div>
       <div id="list"><div class="pad col" style="gap:10px">${'<div class="skel" style="height:134px"></div>'.repeat(4)}</div></div>`;
 
     $('#q').addEventListener('input', debounce((e) => { state.q = e.target.value; loadList(); }, 350));
@@ -227,7 +230,7 @@
       </div>
       <div class="pad col" style="gap:16px">
         <div class="row between" style="align-items:flex-start">
-          <div class="col" style="gap:2px"><span class="h1" style="font-size:21px">${esc(p.name)}</span><span class="muted">${esc([p.brand, p.year].filter(Boolean).join(' · '))}</span></div>
+          <div class="col" style="gap:2px"><span class="h1" style="font-size:21px">${esc(p.name)}</span><span class="muted">${esc([p.brand, p.year].filter(Boolean).join(' · '))}</span>${p.seller_name ? `<span class="tag t-blue" style="align-self:flex-start;margin-top:4px">معروض من مستخدم: ${esc(p.seller_name)}</span>` : ''}</div>
           <div class="col" style="align-items:flex-end;gap:0"><span class="muted small">السعر نقداً</span><b style="font-size:17px">${money(p.price)}</b>
           ${p.old_price ? `<s class="muted small">${money(p.old_price)}</s>` : ''}</div>
         </div>
@@ -457,6 +460,7 @@
       <div class="card" style="padding:0 14px">
         ${srow('rWallet', 'wallet', 'المحفظة', '', `<b>${money(u.balance)}</b>${chev}`)}
         ${srow('rOrders', 'list', 'طلباتي وأقساطي', '')}
+        ${srow('rSell', 'doc', 'اعرض سيارتك أو هاتفك للبيع', 'عروضي في المتجر')}
         ${s.whatsapp ? srow('rWa', 'phone', 'تواصل مع الدعم', 'واتساب') : ''}
         ${u.role === 'admin' ? srow('rAdmin', 'lock', 'لوحة التحكم', '') : ''}
       </div>
@@ -475,6 +479,7 @@
     const go = (id, fn) => { const el = $('#' + id); if (el) el.onclick = fn; };
     go('rWallet', () => (location.hash = '#/wallet'));
     go('rOrders', () => (location.hash = '#/orders'));
+    go('rSell', () => (location.hash = '#/sell'));
     go('rWa', () => window.open(`https://wa.me/${String(s.whatsapp).replace(/\D/g, '')}`, '_blank', 'noopener'));
     go('rAdmin', () => (location.href = '/admin'));
     go('rAbout', () => (location.hash = '#/about'));
@@ -570,6 +575,102 @@
         if (!res.ok) throw new Error(d.error || 'تعذّر رفع الصورة');
         toast('تم تحديث الصورة'); account();
       } catch (err) { toast(err.message); }
+    };
+  }
+
+  /* ---------- عروضي: المستخدم يعرض سيارته/هاتفه للبيع ---------- */
+  const apprTag = (l) => l.status === 'sold' ? '<span class="tag t-blue">مباع</span>'
+    : l.approval === 'pending' ? '<span class="tag t-amber">بانتظار موافقة الإدارة</span>'
+    : l.approval === 'rejected' ? '<span class="tag t-red">مرفوض</span>'
+    : l.approval === 'withdrawn' ? '<span class="tag t-gray">مسحوب</span>'
+    : l.status === 'active' ? '<span class="tag t-green">ظاهر في المتجر</span>' : '<span class="tag t-gray">مخفي</span>';
+
+  async function myListings() {
+    if (!state.token) { location.hash = '#/login'; return; }
+    view.innerHTML = `<div class="pad col" style="gap:14px">
+      <div class="row"><button class="iconbtn" id="backBtn" aria-label="رجوع">${icon.back}</button><span class="h2">عروضي للبيع</span></div>
+      <a class="btn accent" href="#/sell/new">+ اعرض سيارة أو هاتف للبيع</a>
+      <p class="muted small" style="margin:0">يظهر عرضك في المتجر بعد مراجعته وموافقة الإدارة عليه. أضف صوراً واضحة وسعراً حقيقياً.</p>
+      <div id="ml" class="col" style="gap:10px"><div class="skel" style="height:96px"></div></div></div>`;
+    $('#backBtn').onclick = () => (history.length > 1 ? history.back() : (location.hash = '#/account'));
+    const items = await api('/my/listings');
+    const ml = $('#ml'); if (!ml) return;
+    ml.innerHTML = items.length ? items.map((l) => `<div class="card col" style="padding:12px;gap:10px">
+      <div class="row" style="gap:12px;align-items:flex-start">
+        <img src="${esc(safeUrl(l.images[0]) || placeholder(l.type))}" alt="" style="width:84px;height:64px;border-radius:12px;object-fit:cover;flex-shrink:0">
+        <div class="col" style="gap:4px;flex:1;min-width:0"><b>${esc(l.name)}</b><span class="muted small">${esc([l.year, l.mileage, l.city].filter(Boolean).join(' · '))}</span>
+          <div class="row between"><b>${money(l.price)}</b>${apprTag(l)}</div></div></div>
+      ${l.approval === 'rejected' && l.reject_reason ? `<span class="small" style="color:#B91C1C">سبب الرفض: ${esc(l.reject_reason)}</span>` : ''}
+      <div class="row" style="gap:8px">
+        ${l.status === 'active' ? `<a class="btn ghost" style="height:40px" href="#/p/${l.id}">عرض</a>` : ''}
+        ${l.status !== 'sold' ? `<a class="btn ghost" style="height:40px" href="#/sell/${l.id}">تعديل</a>` : ''}
+        ${l.status === 'active' ? `<button class="btn ghost" style="height:40px" data-sold="${l.id}">تم البيع</button>` : ''}
+        <button class="btn ghost" style="height:40px;color:#B91C1C" data-rm="${l.id}">حذف</button></div></div>`).join('')
+      : '<div class="card empty">لم تعرض شيئاً بعد</div>';
+    ml.querySelectorAll('[data-sold]').forEach((b) => b.onclick = async () => { try { await api(`/my/listings/${b.dataset.sold}/sold`, { method: 'POST' }); toast('تم تعليمه كمباع'); myListings(); } catch (e) { toast(e.message); } });
+    ml.querySelectorAll('[data-rm]').forEach((b) => b.onclick = () => sheet(`<span class="h2">حذف العرض؟</span><p class="muted" style="margin:0">سيختفي من المتجر نهائياً.</p>
+      <button class="btn" id="okRm" style="background:#DC2626">حذف</button>`, (el, close) => {
+      $('#okRm', el).onclick = async () => { try { await api('/my/listings/' + b.dataset.rm, { method: 'DELETE' }); close(); toast('تم الحذف'); myListings(); } catch (e) { toast(e.message); } };
+    }));
+  }
+
+  async function listingForm(id) {
+    if (!state.token) { location.hash = '#/login'; return; }
+    let l = { type: state.tab === 'phone' ? 'phone' : 'car', images: [] };
+    if (id !== 'new') { l = (await api('/my/listings')).find((x) => String(x.id) === String(id)); if (!l) { location.hash = '#/sell'; return; } }
+    const imgs = [...(l.images || [])];
+    const f = (name, label, attrs = '') => `<label class="col" style="gap:6px;flex:1;min-width:0"><b class="small">${label}</b><input class="input" name="${name}" value="${esc(l[name] ?? '')}" ${attrs}></label>`;
+    view.innerHTML = `<div class="pad col" style="gap:14px;padding-bottom:40px">
+      <div class="row"><button class="iconbtn" id="backBtn" aria-label="رجوع">${icon.back}</button><span class="h2">${id === 'new' ? 'عرض جديد للبيع' : 'تعديل العرض'}</span></div>
+      <form id="lf" class="col" style="gap:12px">
+        <div class="seg" id="ltype"><button type="button" data-t="car" class="${l.type !== 'phone' ? 'on' : ''}">${icon.car}سيارة</button><button type="button" data-t="phone" class="${l.type === 'phone' ? 'on' : ''}">${icon.phone}هاتف</button></div>
+        <div class="col" style="gap:6px"><b class="small">الصور (حتى 10) — الأولى هي الرئيسية</b>
+          <div id="limgs" class="row" style="gap:8px;flex-wrap:wrap"></div>
+          <input type="file" id="lfile" accept="image/*" multiple hidden></div>
+        ${f('name', 'الاسم والموديل *', 'required maxlength="120" placeholder="مثال: تويوتا كامري"')}
+        <div class="row" style="gap:10px">${f('brand', 'الشركة', 'maxlength="60"')}${f('year', 'سنة الصنع', 'inputmode="numeric" maxlength="4"')}</div>
+        <div class="row" style="gap:10px"><span id="mileWrap" style="flex:1">${f('mileage', l.type === 'phone' ? 'السعة' : 'العداد (كم)', 'maxlength="40"')}</span>${f('trim', l.type === 'phone' ? 'اللون / الحالة' : 'الفئة / المواصفة', 'maxlength="40"')}</div>
+        <label class="col" style="gap:6px"><b class="small">المحافظة</b><select class="input" name="city">${govOptions(l.city || (state.user && state.user.city))}</select></label>
+        ${f('price', 'السعر المطلوب ($) *', 'required inputmode="decimal"')}
+        <label class="col" style="gap:6px"><b class="small">التفاصيل</b><textarea class="input" name="description" rows="5" maxlength="3000" style="height:auto;padding:12px" placeholder="الحالة، الصبغ، الحوادث، الملاحظات...">${esc(l.description || '')}</textarea></label>
+        <button class="btn accent" id="lsave">${id === 'new' ? 'إرسال للمراجعة' : 'حفظ وإعادة الإرسال للمراجعة'}</button>
+      </form></div>`;
+    $('#backBtn').onclick = () => (location.hash = '#/sell');
+    let type = l.type === 'phone' ? 'phone' : 'car';
+    view.querySelectorAll('#ltype button').forEach((b) => b.onclick = () => {
+      type = b.dataset.t; view.querySelectorAll('#ltype button').forEach((x) => x.classList.toggle('on', x === b));
+      $('#mileWrap b').textContent = type === 'phone' ? 'السعة' : 'العداد (كم)';
+    });
+    const paint = () => {
+      $('#limgs').innerHTML = imgs.map((u, i) => `<div style="position:relative;width:86px;height:86px"><img src="${esc(u)}" alt="" style="width:86px;height:86px;object-fit:cover;border-radius:12px;${i ? '' : 'outline:2.5px solid var(--accent)'}">
+        <button type="button" data-x="${i}" aria-label="حذف" style="position:absolute;top:-6px;left:-6px;width:24px;height:24px;border-radius:50%;border:0;background:#0B1220;color:#fff">×</button></div>`).join('')
+        + (imgs.length < 10 ? `<button type="button" id="laddImg" style="width:86px;height:86px;border-radius:12px;border:1.5px dashed #94A3B8;background:#fff;font-size:26px;color:#64748B">+</button>` : '');
+      $('#limgs').querySelectorAll('[data-x]').forEach((b) => b.onclick = () => { imgs.splice(Number(b.dataset.x), 1); paint(); });
+      const add = $('#laddImg'); if (add) add.onclick = () => $('#lfile').click();
+    };
+    paint();
+    $('#lfile').onchange = async (e) => {
+      const files = [...e.target.files].slice(0, 10 - imgs.length); e.target.value = '';
+      for (const file of files) {
+        try {
+          toast('جارٍ رفع الصورة…');
+          const blob = await shrinkImage(file, 1280);
+          const res = await fetch('/api/me/images', { method: 'POST', headers: { 'Content-Type': 'image/jpeg', Authorization: 'Bearer ' + state.token }, body: blob });
+          const d = await res.json().catch(() => ({}));
+          if (!res.ok) throw new Error(d.error || 'تعذّر رفع الصورة');
+          imgs.push(d.url); paint();
+        } catch (err) { toast(err.message); break; }
+      }
+    };
+    $('#lf').onsubmit = async (e) => {
+      e.preventDefault();
+      if (!imgs.length) { toast('أضف صورة واحدة على الأقل'); return; }
+      const body = Object.fromEntries(new FormData(e.target)); body.type = type; body.images = imgs;
+      const btn = $('#lsave'); btn.disabled = true;
+      try {
+        await api('/my/listings' + (id === 'new' ? '' : '/' + id), { method: id === 'new' ? 'POST' : 'PUT', body });
+        toast('تم الإرسال — سيظهر في المتجر بعد موافقة الإدارة'); location.hash = '#/sell';
+      } catch (err) { toast(err.message); btn.disabled = false; }
     };
   }
 

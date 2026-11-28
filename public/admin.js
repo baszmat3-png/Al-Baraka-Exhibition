@@ -167,17 +167,19 @@
   /* ---------- المنتجات ---------- */
   async function products() {
     const list = await api('/admin/products');
-    page.innerHTML = `<div class="toolbar"><button class="btn primary" id="add">+ إضافة منتج</button><button class="btn" id="autoImg">🖼️ صور تلقائية للمنتجات بلا صور</button><input id="pq" placeholder="بحث بالاسم"><select id="pt"><option value="">الكل</option><option value="car">سيارات</option><option value="phone">موبايلات</option></select></div>
+    page.innerHTML = `<div class="toolbar"><button class="btn primary" id="add">+ إضافة منتج</button><button class="btn" id="autoImg">🖼️ صور تلقائية للمنتجات بلا صور</button><input id="pq" placeholder="بحث بالاسم"><select id="pt"><option value="">الكل</option><option value="car">سيارات</option><option value="phone">موبايلات</option><option value="pending">عروض المستخدمين بانتظار الموافقة (${list.filter((p) => p.approval === 'pending').length})</option><option value="users">كل عروض المستخدمين</option></select></div>
       <div class="tablewrap"><table><thead><tr><th></th><th>الاسم</th><th>النوع</th><th>السنة / الفئة</th><th>المدينة</th><th>السعر</th><th>مميز</th><th>أقساط</th><th>الحالة</th><th></th></tr></thead><tbody id="pb"></tbody></table></div>`;
     const paint = () => {
       const q = $('#pq').value.trim(); const t = $('#pt').value;
-      $('#pb').innerHTML = list.filter((p) => (!q || p.name.includes(q)) && (!t || p.type === t)).map((p) => `<tr>
+      $('#pb').innerHTML = list.filter((p) => (!q || p.name.includes(q)) && (!t || p.type === t || (t === 'pending' && p.approval === 'pending') || (t === 'users' && p.owner_id))).map((p) => `<tr>
         <td><img class="thumb" src="${esc(safeUrl(p.images[0]) || `/placeholder-${p.type === 'phone' ? 'phone' : 'car'}.svg`)}" alt="${p.type === 'phone' ? 'phone' : 'car'}"${safeUrl(p.images[0]) ? '' : ' title="لا توجد صورة — تُعرض الصورة الموحدة"'}></td>
-        <td><b>${esc(p.name)}</b>${p.badge ? ` <span class="tag t-amber">${esc(p.badge)}</span>` : ''}</td><td>${p.type === 'car' ? 'سيارة' : 'موبايل'}</td>
+        <td><b>${esc(p.name)}</b>${p.badge ? ` <span class="tag t-amber">${esc(p.badge)}</span>` : ''}${p.owner_id ? `<br><span class="tag t-blue">عرض مستخدم</span> <small>${esc(p.owner_name || '')} <span dir="ltr">${esc(p.owner_phone || '')}</span></small>` : ''}</td><td>${p.type === 'car' ? 'سيارة' : 'موبايل'}</td>
         <td>${esc([p.year, p.trim].filter(Boolean).join(' · '))}</td><td>${esc(p.city || '')}</td><td>${money(p.price)}</td><td>${p.featured ? '⭐' : ''}</td><td>${p.installment_allowed ? '✓' : '—'}</td>
-        <td>${p.status === 'active' ? '<span class="tag t-green">معروض</span>' : p.status === 'sold' ? '<span class="tag t-blue">مباع</span>' : '<span class="tag t-gray">مخفي</span>'}</td>
-        <td><div class="actions"><button class="btn sm" data-edit="${p.id}">تعديل</button><button class="btn sm danger" data-del="${p.id}">حذف</button></div></td></tr>`).join('') || '<tr><td colspan="10" class="empty">لا توجد منتجات</td></tr>';
+        <td>${p.approval === 'pending' ? '<span class="tag t-amber">بانتظار الموافقة</span>' : p.approval === 'rejected' ? '<span class="tag t-red">مرفوض</span>' : p.status === 'active' ? '<span class="tag t-green">معروض</span>' : p.status === 'sold' ? '<span class="tag t-blue">مباع</span>' : '<span class="tag t-gray">مخفي</span>'}</td>
+        <td><div class="actions">${p.approval === 'pending' ? `<button class="btn sm primary" data-ok="${p.id}">موافقة</button><button class="btn sm danger" data-no="${p.id}">رفض</button>` : ''}<button class="btn sm" data-edit="${p.id}">تعديل</button><button class="btn sm danger" data-del="${p.id}">حذف</button></div></td></tr>`).join('') || '<tr><td colspan="10" class="empty">لا توجد منتجات</td></tr>';
       page.querySelectorAll('[data-edit]').forEach((b) => b.onclick = () => productForm(list.find((x) => String(x.id) === b.dataset.edit)));
+      page.querySelectorAll('[data-ok]').forEach((b) => b.onclick = async () => { try { await api('/admin/products/' + b.dataset.ok + '/approve', { method: 'POST', body: {} }); toast('تمت الموافقة — ظهر في المتجر'); products(); } catch (e) { toast(e.message); } });
+      page.querySelectorAll('[data-no]').forEach((b) => b.onclick = async () => { const reason = prompt('سبب الرفض (يُرسل للمستخدم):', ''); if (reason === null) return; try { await api('/admin/products/' + b.dataset.no + '/reject', { method: 'POST', body: { reason } }); toast('تم الرفض'); products(); } catch (e) { toast(e.message); } });
       page.querySelectorAll('[data-del]').forEach((b) => b.onclick = async () => { if (!confirm('حذف المنتج؟ (إذا عليه طلبات سيتم إخفاؤه فقط)')) return; await api('/admin/products/' + b.dataset.del, { method: 'DELETE' }); toast('تم'); products(); });
     };
     $('#pq').oninput = paint; $('#pt').onchange = paint; $('#add').onclick = () => productForm(null); paint();

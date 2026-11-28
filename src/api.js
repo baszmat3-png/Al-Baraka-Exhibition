@@ -72,7 +72,9 @@ r.get('/products', wrap(async (req, res) => {
 }));
 
 r.get('/products/:id', wrap(async (req, res) => {
-  const { rows } = await query("SELECT * FROM products WHERE id = $1 AND status <> 'hidden'", [Number(req.params.id) || 0]);
+  const { rows } = await query(`SELECT p.*, split_part(u.name, ' ', 1) AS seller_name FROM products p LEFT JOIN users u ON u.id = p.owner_id
+    WHERE p.id = $1 AND p.status <> 'hidden'`, [Number(req.params.id) || 0]);
+  if (rows[0]) delete rows[0].owner_id;
   if (!rows.length) return res.status(404).json({ error: 'المنتج غير موجود' });
   res.json(rows[0]);
 }));
@@ -261,6 +263,67 @@ r.post('/account/delete', authLimiter, wrap(async (req, res) => {
   const { rows } = await query('SELECT * FROM users WHERE phone = $1 AND deleted_at IS NULL', [normPhone(phone)]);
   if (!rows[0] || !rows[0].password_hash) return res.status(400).json({ error: 'رقم الهاتف أو كلمة المرور غير صحيحة' });
   await deleteAccount(rows[0], password);
+  res.json({ ok: true });
+}));
+
+/* ---------- عرض المستخدم لسيارته / هاتفه للبيع (يظهر في المتجر بعد موافقة الإدارة) ---------- */
+r.post('/me/images', requireUser, actionLimiter, express.raw({ type: ['image/jpeg', 'image/png', 'image/webp'], limit: '3mb' }), wrap(async (req, res) => {
+  if (!Buffer.isBuffer(req.body) || !req.body.length) return res.status(400).json({ error: 'أرسل صورة (jpg/png/webp)' });
+  const n = await query("SELECT count(*)::int AS c FROM images WHERE owner_id = $1 AND created_at > now() - interval '1 day'", [req.user.id]);
+  if (n.rows[0].c >= 60) return res.status(429).json({ error: 'تجاوزت حد رفع الصور اليومي، حاول غداً' });
+  const im = await query('INSERT INTO images (mime, data, owner_id) VALUES ($1,$2,$3) RETURNING id', [req.headers['content-type'], req.body, req.user.id]);
+  res.json({ url: `/img/${im.rows[0].id}` });
+}));
+
+const s2 = (v, n) => (v == null || String(v).trim() === '' ? null : String(v).trim().slice(0, n));
+async function listingFields(u, b) {
+  const bad = (m) => { const e = new Error(m); e.status = 400; return e; };
+  const type = b.type === 'phone' ? 'phone' : 'car';
+  const name = s2(b.name, 120); if (!name || name.length < 3) throw bad('اكتب اسم السيارة/الهاتف');
+  const price = Number(b.price); if (!(price > 0 && price < 10000000)) throw bad('السعر غير صالح');
+  const year = b.year ? Number(b.year) : null; if (year && (year < 1950 || year > 2100)) throw bad('سنة الصنع غير صحيحة');
+  const imgs = (Array.isArray(b.images) ? b.images : []).map(String).filter((x) => /^\/img\/\d+$/.test(x)).slice(0, 10);
+  if (!imgs.length) throw bad('أضف صورة واحدة على الأقل');
+  const ids = imgs.map((x) => Number(x.slice(5)));
+  const own = await query('SELECT count(*)::int AS c FROM images WHERE id = ANY($1::int[]) AND owner_id = $2', [ids, u.id]);
+  if (own.rows[0].c !== ids.length) throw bad('صور غير صالحة');
+  return [type, name, s2(b.brand, 60), year, s2(b.mileage, 40), s2(b.trim, 40), s2(b.city, 40), price, s2(b.description, 3000), JSON.stringify(imgs)];
+}
+
+r.get('/my/listings', requireUser, wrap(async (req, res) => {
+  const { rows } = await query(`SELECT id, type, name, brand, year, mileage, trim, city, price, description, images, status, approval, reject_reason, created_at
+    FROM products WHERE owner_id = $1 ORDER BY id DESC`, [req.user.id]);
+  res.json(rows);
+}));
+
+r.post('/my/listings', requireUser, actionLimiter, wrap(async (req, res) => {
+  const pend = await query("SELECT count(*)::int AS c FROM products WHERE owner_id = $1 AND approval = 'pending'", [req.user.id]);
+  if (pend.rows[0].c >= 5) return res.status(400).json({ error: 'لديك 5 عروض بانتظار المراجعة، انتظر موافقة الإدارة' });
+  const f = await listingFields(req.user, req.body || {});
+  const { rows } = await query(`INSERT INTO products (type,name,brand,year,mileage,trim,city,price,description,images,owner_id,approval,status,installment_allowed,sort)
+    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,'pending','hidden',FALSE,0) RETURNING id`, [...f, req.user.id]);
+  try { require('./whatsapp').notify('admin_new_order', null, { order: 'عرض #' + rows[0].id, name: req.user.name, phone: req.user.phone || '', product: f[1], plan: 'عرض للبيع من مستخدم — بانتظار الموافقة', amount: f[7] + '$' }); } catch (_) { /* اختياري */ }
+  res.json({ ok: true, id: rows[0].id });
+}));
+
+r.put('/my/listings/:id', requireUser, actionLimiter, wrap(async (req, res) => {
+  const f = await listingFields(req.user, req.body || {});
+  const { rowCount } = await query(`UPDATE products SET type=$1,name=$2,brand=$3,year=$4,mileage=$5,trim=$6,city=$7,price=$8,description=$9,images=$10,
+    approval='pending', reject_reason=NULL, status='hidden', updated_at=now() WHERE id=$11 AND owner_id=$12 AND status <> 'sold'`, [...f, Number(req.params.id), req.user.id]);
+  if (!rowCount) return res.status(404).json({ error: 'العرض غير موجود' });
+  res.json({ ok: true });
+}));
+
+r.post('/my/listings/:id/sold', requireUser, wrap(async (req, res) => {
+  await query("UPDATE products SET status='sold', updated_at=now() WHERE id=$1 AND owner_id=$2", [Number(req.params.id), req.user.id]);
+  res.json({ ok: true });
+}));
+
+r.delete('/my/listings/:id', requireUser, wrap(async (req, res) => {
+  const id = Number(req.params.id);
+  const used = await query('SELECT 1 FROM orders WHERE product_id = $1 LIMIT 1', [id]);
+  if (used.rowCount) await query("UPDATE products SET status='hidden', approval='withdrawn' WHERE id=$1 AND owner_id=$2", [id, req.user.id]);
+  else await query('DELETE FROM products WHERE id=$1 AND owner_id=$2', [id, req.user.id]);
   res.json({ ok: true });
 }));
 
