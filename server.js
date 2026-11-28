@@ -92,6 +92,23 @@ async function seedCatalog() {
     await db.query("INSERT INTO settings (key, value) VALUES ($1, 'true')", [flag]);
     console.log(`✅ ${flag}: تمت إضافة ${cars.length} مركبة`);
   }
+  // هواتف Apple / Samsung / Honor (2020 → 2026) بأسعار الإطلاق الرسمية بالدولار
+  if (!(await db.query("SELECT 1 FROM settings WHERE key = 'catalog_phones_v1'")).rowCount) {
+    const { products } = require('./src/catalog3');
+    const start = (await db.query('SELECT coalesce(max(sort), 0)::int AS m FROM products')).rows[0].m + 1;
+    let n = 0;
+    for (const [i, p] of products.entries()) {
+      const ex = await db.query("SELECT 1 FROM products WHERE type = 'phone' AND lower(name) = lower($1)", [p.name]);
+      if (ex.rowCount) continue;
+      await db.query(`INSERT INTO products (type,name,brand,year,trim,price,specs,description,sort)
+        VALUES ('phone',$1,$2,$3,$4,$5,$6,$7,$8)`,
+        [p.name, p.brand, p.year, p.storage, p.price, JSON.stringify(p.specs),
+         `${p.brand} ${p.name} — إصدار ${p.year}. السعر المعروض هو سعر الإطلاق الرسمي${p.brand === 'Honor' ? ' (الأوروبي محوّلاً للدولار)' : ''} للنسخة الأساسية ${p.storage}.`, start + i]);
+      n++;
+    }
+    await db.query("INSERT INTO settings (key, value) VALUES ('catalog_phones_v1', 'true')");
+    console.log(`✅ catalog_phones_v1: تمت إضافة ${n} هاتف`);
+  }
 }
 
 // حساب مراجعة Google Play: ثابت، محمي من الإيقاف، برصيد تجريبي مرة واحدة
@@ -141,10 +158,10 @@ const PORT = process.env.PORT || 3000;
     try {
       // مصغّرات أصغر (500px) لتفادي فشل التوليد عندما تكون الصورة الأصلية أصغر من 960px
       await db.query(`UPDATE products SET images = replace(images::text, '/960px-', '/500px-')::jsonb WHERE image_credit IS NOT NULL AND images::text LIKE '%/960px-%'`);
-      const done = await db.query("SELECT 1 FROM settings WHERE key = 'images_wiki_v2'");
+      const done = await db.query("SELECT 1 FROM settings WHERE key = 'images_wiki_v3'");
       if (done.rowCount) return;
       const r = await require('./src/autoimages').fillMissingImages();
-      await db.query("INSERT INTO settings (key, value) VALUES ('images_wiki_v2', 'true') ON CONFLICT DO NOTHING");
+      await db.query("INSERT INTO settings (key, value) VALUES ('images_wiki_v3', 'true') ON CONFLICT DO NOTHING");
       console.log(`🖼️ صور تلقائية: ${r.updated}/${r.total}`, r.missed.length ? 'بدون صورة: ' + r.missed.join('، ') : '');
     } catch (e) { console.error('صور تلقائية:', e.message); }
   }, 5000);

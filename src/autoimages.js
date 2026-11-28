@@ -44,8 +44,12 @@ const MAP = [
   ['شاومي 15', 'Xiaomi 15']
 ].sort((a, b) => b[0].length - a[0].length);
 
+const PHONE_WIKI = new Map(require('./catalog3').products.map((p) => [p.name.toLowerCase(), p.wiki]));
+
 function titleFor(p) {
   const n = String(p.name || '').trim();
+  const pw = PHONE_WIKI.get(n.toLowerCase());
+  if (pw) return pw;
   const hit = MAP.find(([ar]) => n.startsWith(ar));
   if (hit) return hit[1];
   return [p.brand, n.replace(/[؀-ۿ]+/g, '').trim()].filter(Boolean).join(' ').trim() || null;
