@@ -58,7 +58,13 @@
     [/^#\/orders\/(\d+)$/, orderDetail], [/^#\/account$/, account], [/^#\/login$/, login], [/^#\/register$/, register]
   ];
   async function router() {
-    const h = location.hash || '#/';
+    let h = location.hash || '#/';
+    const isAuth = /^#\/(login|register)$/.test(h);
+    // أول ما يفتح التطبيق: واجهة تسجيل الدخول لمن لم يسجّل بعد
+    if (!state.token && !isAuth) { location.replace('#/login'); return; }
+    if (state.token && isAuth) { location.replace('#/'); return; }
+    document.getElementById('tabbar').style.display = isAuth ? 'none' : '';
+    view.style.paddingBottom = isAuth ? '0' : '';
     const tab = h.startsWith('#/wallet') ? 'wallet' : h.startsWith('#/orders') ? 'orders' : (h.startsWith('#/account') || h.startsWith('#/login') || h.startsWith('#/register')) ? 'account' : 'home';
     document.querySelectorAll('#tabbar a').forEach((a) => a.classList.toggle('on', a.dataset.tab === tab));
     for (const [re, fn] of routes) {
@@ -352,21 +358,30 @@
   }
 
   function authForm(isReg) {
-    view.innerHTML = `<div class="pad col" style="gap:16px;padding-top:40px">
-      <span class="h1">${isReg ? 'إنشاء حساب' : 'تسجيل الدخول'}</span><span class="muted">${esc(state.settings.app_name)} — ${esc(state.settings.tagline || '')}</span>
-      <form id="f" class="col" style="gap:12px">
-        ${isReg ? '<label class="field">الاسم الكامل<input class="input" name="name" required autocomplete="name"></label>' : ''}
-        <label class="field">رقم الهاتف<input class="input" name="phone" required inputmode="tel" placeholder="07xxxxxxxxx" dir="ltr" autocomplete="tel"></label>
-        ${isReg ? '<label class="field">المدينة<input class="input" name="city" autocomplete="address-level2"></label>' : ''}
-        <label class="field">كلمة المرور<input class="input" name="password" type="password" required minlength="6" autocomplete="${isReg ? 'new-password' : 'current-password'}"></label>
-        <button class="btn">${isReg ? 'إنشاء الحساب' : 'دخول'}</button>
-      </form>
-      <div id="gWrap" class="col" style="gap:12px;display:none">
-        <div class="row" style="gap:10px"><span style="flex:1;height:1px;background:var(--line)"></span><span class="muted small">أو</span><span style="flex:1;height:1px;background:var(--line)"></span></div>
-        <button type="button" class="btn ghost" id="gNative" style="display:none">${GOOGLE_ICON} المتابعة عبر Google</button>
-        <div id="gBtn" style="display:flex;justify-content:center;min-height:44px"></div>
+    const st = state.settings;
+    view.innerHTML = `<div class="pad col" style="gap:18px;min-height:100vh;justify-content:center;max-width:420px;margin:0 auto">
+      <div class="col" style="align-items:center;gap:10px;text-align:center">
+        <img src="/icon.svg" alt="" style="width:84px;height:84px;border-radius:24px;box-shadow:0 10px 30px rgba(11,18,32,.18)">
+        <span class="h1" style="font-size:26px">${esc(st.app_name)}</span>
+        <span class="muted">${esc(st.tagline || '')}</span>
       </div>
-      <a href="${isReg ? '#/login' : '#/register'}" class="muted" style="text-align:center">${isReg ? 'لديك حساب؟ سجّل الدخول' : 'ليس لديك حساب؟ أنشئ حساباً'}</a></div>`;
+      <div class="card col" style="padding:20px;gap:14px">
+        <span class="h2" style="text-align:center">${isReg ? 'إنشاء حساب جديد' : 'تسجيل الدخول'}</span>
+        <div id="gWrap" class="col" style="gap:12px;display:none">
+          <button type="button" class="btn ghost" id="gNative" style="display:none;height:52px">${GOOGLE_ICON} المتابعة عبر Google</button>
+          <div id="gBtn" style="display:flex;justify-content:center;min-height:44px"></div>
+          <div class="row" style="gap:10px"><span style="flex:1;height:1px;background:var(--line)"></span><span class="muted small">أو برقم الهاتف</span><span style="flex:1;height:1px;background:var(--line)"></span></div>
+        </div>
+        <form id="f" class="col" style="gap:12px">
+          ${isReg ? '<label class="field">الاسم الكامل<input class="input" name="name" required autocomplete="name"></label>' : ''}
+          <label class="field">رقم الهاتف<input class="input" name="phone" required inputmode="tel" placeholder="07xxxxxxxxx" dir="ltr" autocomplete="tel"></label>
+          ${isReg ? '<label class="field">المدينة<input class="input" name="city" autocomplete="address-level2"></label>' : ''}
+          <label class="field">كلمة المرور<input class="input" name="password" type="password" required minlength="6" autocomplete="${isReg ? 'new-password' : 'current-password'}"></label>
+          <button class="btn">${isReg ? 'إنشاء الحساب' : 'دخول'}</button>
+        </form>
+      </div>
+      <a href="${isReg ? '#/login' : '#/register'}" class="muted" style="text-align:center;padding:8px">${isReg ? 'لديك حساب؟ <b style="color:var(--ink)">سجّل الدخول</b>' : 'ليس لديك حساب؟ <b style="color:var(--ink)">أنشئ حساباً</b>'}</a>
+    </div>`;
     setupGoogle();
     $('#f').onsubmit = async (e) => {
       e.preventDefault(); const btn = $('button', e.target); btn.disabled = true;
@@ -374,7 +389,7 @@
         const data = Object.fromEntries(new FormData(e.target));
         const r = await api(isReg ? '/auth/register' : '/auth/login', { method: 'POST', body: data });
         state.token = r.token; state.user = r.user; localStorage.setItem('token', r.token);
-        toast('أهلاً ' + r.user.name); history.length > 1 ? history.back() : (location.hash = '#/');
+        toast('أهلاً ' + r.user.name); location.hash = '#/';
       } catch (err) { toast(err.message); btn.disabled = false; }
     };
   }
