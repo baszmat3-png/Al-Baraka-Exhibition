@@ -71,3 +71,14 @@ cp .env.example .env   # وعدّل القيم
 npm install
 node --env-file=.env server.js
 ```
+
+## تسجيل الدخول عبر Google
+1. [Google Cloud Console](https://console.cloud.google.com/apis/credentials) ← Create credentials ← OAuth client ID:
+   - **Web application**: أضف في Authorized JavaScript origins: `https://al-baraka-exhibition.onrender.com`
+   - **Android**: اسم الحزمة `com.qassitha.app` + بصمة SHA-1 لمفتاح الرفع:
+     `CF:14:60:CE:B2:1C:83:C4:45:F1:B0:CE:0C:F6:73:E1:96:10:5F:5E`
+     وأنشئ عميل Android ثانياً ببصمة **App signing key** من Play Console بعد رفع التطبيق.
+2. ضع **Web client ID** في:
+   - Render ← Environment: `GOOGLE_CLIENT_ID`
+   - GitHub ← Settings ← Variables: `GOOGLE_WEB_CLIENT_ID` (ثم أعد بناء الأندرويد)
+3. الزر يظهر تلقائياً في صفحة الدخول بعد ضبط المعرّف. في تطبيق الأندرويد يعمل بشكل أصلي (Credential Manager) لأن Google يمنع الدخول من داخل WebView.

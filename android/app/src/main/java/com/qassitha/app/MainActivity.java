@@ -19,6 +19,22 @@ import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.FrameLayout;
+import android.webkit.JavascriptInterface;
+import android.os.CancellationSignal;
+
+import androidx.credentials.Credential;
+import androidx.credentials.CredentialManager;
+import androidx.credentials.CredentialManagerCallback;
+import androidx.credentials.CustomCredential;
+import androidx.credentials.GetCredentialRequest;
+import androidx.credentials.GetCredentialResponse;
+import androidx.credentials.exceptions.GetCredentialCancellationException;
+import androidx.credentials.exceptions.GetCredentialException;
+
+import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption;
+import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential;
+
+import org.json.JSONObject;
 
 public class MainActivity extends Activity {
 
@@ -65,6 +81,8 @@ public class MainActivity extends Activity {
         s.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
         s.setUserAgentString(s.getUserAgentString() + " QassithaApp/" + BuildConfig.VERSION_NAME);
         CookieManager.getInstance().setAcceptCookie(true);
+        // جسر تسجيل الدخول عبر Google (Google يمنع تسجيل الدخول من داخل WebView)
+        web.addJavascriptInterface(new GoogleBridge(), "AndroidApp");
 
         web.setWebViewClient(new WebViewClient() {
             @Override
@@ -100,6 +118,61 @@ public class MainActivity extends Activity {
         } else {
             web.loadUrl(BuildConfig.APP_URL);
         }
+    }
+
+    /** يُستدعى من صفحة الويب: window.AndroidApp.googleSignIn() */
+    private class GoogleBridge {
+        @JavascriptInterface
+        public boolean isGoogleAvailable() {
+            return BuildConfig.GOOGLE_WEB_CLIENT_ID != null && !BuildConfig.GOOGLE_WEB_CLIENT_ID.isEmpty();
+        }
+
+        @JavascriptInterface
+        public void googleSignIn() {
+            runOnUiThread(MainActivity.this::startGoogleSignIn);
+        }
+    }
+
+    private void startGoogleSignIn() {
+        if (BuildConfig.GOOGLE_WEB_CLIENT_ID.isEmpty()) {
+            sendToWeb("onGoogleError", "تسجيل الدخول عبر Google غير مفعّل");
+            return;
+        }
+        GetSignInWithGoogleOption option = new GetSignInWithGoogleOption.Builder(BuildConfig.GOOGLE_WEB_CLIENT_ID).build();
+        GetCredentialRequest request = new GetCredentialRequest.Builder().addCredentialOption(option).build();
+        CredentialManager cm = CredentialManager.Companion.create(this);
+        cm.getCredentialAsync(this, request, new CancellationSignal(), this::runOnUiThread,
+            new CredentialManagerCallback<GetCredentialResponse, GetCredentialException>() {
+                @Override
+                public void onResult(GetCredentialResponse response) {
+                    Credential c = response.getCredential();
+                    if (c instanceof CustomCredential
+                            && GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL.equals(c.getType())) {
+                        try {
+                            GoogleIdTokenCredential g = GoogleIdTokenCredential.Companion.createFrom(c.getData());
+                            sendToWeb("onGoogleCredential", g.getIdToken());
+                        } catch (Exception e) {
+                            sendToWeb("onGoogleError", "تعذّر قراءة حساب Google");
+                        }
+                    } else {
+                        sendToWeb("onGoogleError", "نوع حساب غير مدعوم");
+                    }
+                }
+
+                @Override
+                public void onError(GetCredentialException e) {
+                    if (e instanceof GetCredentialCancellationException) {
+                        sendToWeb("onGoogleError", "");
+                    } else {
+                        sendToWeb("onGoogleError", "تعذّر تسجيل الدخول عبر Google");
+                    }
+                }
+            });
+    }
+
+    private void sendToWeb(String fn, String value) {
+        String arg = JSONObject.quote(value == null ? "" : value);
+        web.evaluateJavascript("window." + fn + " && window." + fn + "(" + arg + ")", null);
     }
 
     /** روابط التطبيق تبقى داخله، أي رابط خارجي (واتساب، إعلان، اتصال) يُفتح بالتطبيق المناسب */

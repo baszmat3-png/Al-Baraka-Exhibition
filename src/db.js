@@ -45,6 +45,12 @@ CREATE TABLE IF NOT EXISTS users (
   created_at    TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
+-- تسجيل الدخول عبر Google: حساب بدون هاتف/كلمة مرور
+ALTER TABLE users ALTER COLUMN phone DROP NOT NULL;
+ALTER TABLE users ALTER COLUMN password_hash DROP NOT NULL;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS email TEXT;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS google_sub TEXT UNIQUE;
+
 CREATE TABLE IF NOT EXISTS images (
   id         SERIAL PRIMARY KEY,
   mime       TEXT NOT NULL,

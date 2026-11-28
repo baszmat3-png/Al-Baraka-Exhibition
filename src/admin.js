@@ -154,15 +154,15 @@ r.delete('/codes/:id', wrap(async (req, res) => {
 /* ---------- المستخدمون والمحفظة ---------- */
 r.get('/users', wrap(async (req, res) => {
   const q = req.query.q ? `%${String(req.query.q).slice(0, 40)}%` : null;
-  const { rows } = await query(`SELECT id, name, phone, role, balance, blocked, city, created_at,
+  const { rows } = await query(`SELECT id, name, phone, email, role, balance, blocked, city, created_at,
       (SELECT count(*)::int FROM orders o WHERE o.user_id = u.id) AS orders
-    FROM users u ${q ? 'WHERE name ILIKE $1 OR phone ILIKE $1' : ''} ORDER BY id DESC LIMIT 300`, q ? [q] : []);
+    FROM users u ${q ? 'WHERE name ILIKE $1 OR phone ILIKE $1 OR email ILIKE $1' : ''} ORDER BY id DESC LIMIT 300`, q ? [q] : []);
   res.json(rows);
 }));
 
 r.get('/users/:id', wrap(async (req, res) => {
   const id = Number(req.params.id);
-  const u = await query('SELECT id, name, phone, role, balance, blocked, city, national_id, created_at FROM users WHERE id = $1', [id]);
+  const u = await query('SELECT id, name, phone, email, role, balance, blocked, city, national_id, created_at FROM users WHERE id = $1', [id]);
   if (!u.rowCount) throw bad('غير موجود', 404);
   const t = await query(`SELECT w.*, a.name AS admin_name FROM wallet_tx w LEFT JOIN users a ON a.id = w.admin_id WHERE w.user_id = $1 ORDER BY w.id DESC LIMIT 200`, [id]);
   const o = await query('SELECT * FROM orders WHERE user_id = $1 ORDER BY id DESC', [id]);

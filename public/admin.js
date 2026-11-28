@@ -149,7 +149,7 @@
     const list = await api('/admin/installments/overdue');
     page.innerHTML = `<div class="tablewrap"><table><thead><tr><th>العميل</th><th>الهاتف</th><th>المنتج</th><th>القسط</th><th>المبلغ</th><th>الاستحقاق</th><th>التأخير</th><th></th></tr></thead><tbody>
       ${list.map((i) => `<tr><td>${esc(i.user_name)}</td><td dir="ltr">${esc(i.user_phone)}</td><td>${esc(i.product_name)}</td><td>${i.n}</td><td>${money(i.amount)}</td><td>${new Date(i.due_date).toLocaleDateString('ar-IQ')}</td><td><span class="tag t-red">${i.days_late} يوم</span></td>
-      <td><a class="btn sm" target="_blank" rel="noopener" href="https://wa.me/${esc(String(i.user_phone).replace(/^0/, '964').replace(/\D/g, ''))}?text=${encodeURIComponent(`تذكير: القسط رقم ${i.n} لـ ${i.product_name} بقيمة ${money(i.amount)} متأخر ${i.days_late} يوم.`)}">تذكير واتساب</a></td></tr>`).join('') || '<tr><td colspan="8" class="empty">لا توجد أقساط متأخرة 👍</td></tr>'}
+      <td><a class="btn sm" target="_blank" rel="noopener" href="https://wa.me/${esc(String(i.user_phone || '').replace(/^0/, '964').replace(/\D/g, ''))}?text=${encodeURIComponent(`تذكير: القسط رقم ${i.n} لـ ${i.product_name} بقيمة ${money(i.amount)} متأخر ${i.days_late} يوم.`)}">تذكير واتساب</a></td></tr>`).join('') || '<tr><td colspan="8" class="empty">لا توجد أقساط متأخرة 👍</td></tr>'}
       </tbody></table></div>`;
   }
 
@@ -320,7 +320,7 @@
     const list = await api('/admin/users' + (q ? '?q=' + encodeURIComponent(q) : ''));
     page.innerHTML = `<div class="toolbar"><input id="uq" placeholder="بحث بالاسم أو الهاتف" value="${esc(q)}"><button class="btn" id="us">بحث</button></div>
       <div class="tablewrap"><table><thead><tr><th>#</th><th>الاسم</th><th>الهاتف</th><th>المدينة</th><th>الرصيد</th><th>الطلبات</th><th>الصلاحية</th><th>الحالة</th><th></th></tr></thead><tbody>
-      ${list.map((u) => `<tr><td>${u.id}</td><td>${esc(u.name)}</td><td dir="ltr">${esc(u.phone)}</td><td>${esc(u.city || '')}</td><td><b>${money(u.balance)}</b></td><td>${u.orders}</td>
+      ${list.map((u) => `<tr><td>${u.id}</td><td>${esc(u.name)}</td><td dir="ltr">${esc(u.phone || u.email || '')}</td><td>${esc(u.city || '')}</td><td><b>${money(u.balance)}</b></td><td>${u.orders}</td>
         <td>${u.role === 'admin' ? '<span class="tag t-blue">أدمن</span>' : 'مستخدم'}</td><td>${u.blocked ? '<span class="tag t-red">موقوف</span>' : '<span class="tag t-green">نشط</span>'}</td>
         <td><div class="actions"><button class="btn sm accent" data-wallet="${u.id}">شحن / خصم</button><button class="btn sm" data-open="${u.id}">التفاصيل</button></div></td></tr>`).join('') || '<tr><td colspan="9" class="empty">لا يوجد مستخدمون</td></tr>'}
       </tbody></table></div>`;
@@ -354,7 +354,7 @@
 
   async function userDetail(id, after) {
     const d = await api('/admin/users/' + id); const u = d.user;
-    modal(`<h3>${esc(u.name)} <small class="muted" dir="ltr">${esc(u.phone)}</small></h3>
+    modal(`<h3>${esc(u.name)} <small class="muted" dir="ltr">${esc(u.phone || u.email || '')}</small></h3>
       <div class="stats"><div class="card stat dark"><span class="muted">الرصيد</span><b>${money(u.balance)}</b></div><div class="card stat"><span class="muted">الطلبات</span><b>${d.orders.length}</b></div><div class="card stat"><span class="muted">منذ</span><b style="font-size:15px">${new Date(u.created_at).toLocaleDateString('ar-IQ')}</b></div></div>
       <div class="actions"><button class="btn accent" id="w">شحن / خصم</button><button class="btn" id="blk">${u.blocked ? 'إلغاء الإيقاف' : 'إيقاف الحساب'}</button><button class="btn" id="rp">تعيين كلمة مرور</button><button class="btn" id="role">${u.role === 'admin' ? 'إزالة صلاحية الأدمن' : 'جعله أدمن'}</button></div>
       <b>سجل المحفظة</b>

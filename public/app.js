@@ -246,7 +246,7 @@
         ${bal < Number(quote.down) ? `<p class="muted" style="margin:0">${esc(s.topup_message)}</p>` : ''}
         <p class="muted small" style="margin:0">${st.plan === 'installment' ? 'يُراجع الطلب من الإدارة، وفي حال الرفض يُعاد المقدّم لمحفظتك كاملاً.' : ''}</p>
         <button class="btn accent" id="confirm" ${bal < Number(quote.down) ? 'disabled' : ''}>تأكيد ودفع ${money(quote.down)}</button>
-        ${bal < Number(quote.down) && s.whatsapp ? `<a class="btn ghost" target="_blank" rel="noopener" href="https://wa.me/${esc(String(s.whatsapp).replace(/\D/g, ''))}?text=${encodeURIComponent('أريد شحن محفظتي — رقمي: ' + (state.user ? state.user.phone : ''))}">${icon.wa} اطلب شحن المحفظة</a>` : ''}`,
+        ${bal < Number(quote.down) && s.whatsapp ? `<a class="btn ghost" target="_blank" rel="noopener" href="https://wa.me/${esc(String(s.whatsapp).replace(/\D/g, ''))}?text=${encodeURIComponent('أريد شحن محفظتي — حسابي: ' + (state.user ? (state.user.phone || state.user.email) + ' (رقم ' + state.user.id + ')' : ''))}">${icon.wa} اطلب شحن المحفظة</a>` : ''}`,
       (el, close) => {
         const c = $('#confirm', el); if (!c) return;
         c.onclick = async () => {
@@ -270,7 +270,7 @@
       <span class="h1">المحفظة</span>
       <div class="hero"><span style="color:#94A3B8;font-size:13px">رصيدك الحالي</span><span class="big">${money(w.balance)}</span>
         <span style="color:#CBD5E1;font-size:13px;line-height:1.7">🔒 ${esc(s.topup_message)}</span>
-        ${s.whatsapp ? `<a class="btn accent" target="_blank" rel="noopener" href="https://wa.me/${esc(String(s.whatsapp).replace(/\D/g, ''))}?text=${encodeURIComponent('أريد شحن محفظتي — رقمي: ' + (state.user ? state.user.phone : ''))}">${icon.wa} طلب شحن عبر واتساب</a>` : ''}
+        ${s.whatsapp ? `<a class="btn accent" target="_blank" rel="noopener" href="https://wa.me/${esc(String(s.whatsapp).replace(/\D/g, ''))}?text=${encodeURIComponent('أريد شحن محفظتي — حسابي: ' + (state.user ? (state.user.phone || state.user.email) + ' (رقم ' + state.user.id + ')' : ''))}">${icon.wa} طلب شحن عبر واتساب</a>` : ''}
       </div>
       <span class="h2">سجل الحركات</span>
       <div class="card" style="padding:0 16px">${w.transactions.length ? w.transactions.map((t) => {
@@ -337,7 +337,7 @@
     await refreshMe(); const u = state.user; const s = state.settings;
     view.innerHTML = `<div class="pad col" style="gap:14px"><span class="h1">حسابي</span>
       <div class="card row" style="padding:16px"><div class="dot t-blue" style="width:52px;height:52px;font-size:20px">${esc(u.name.slice(0, 1))}</div>
-        <div class="col" style="gap:0"><b>${esc(u.name)}</b><span class="muted" dir="ltr" style="text-align:right">${esc(u.phone)}</span></div></div>
+        <div class="col" style="gap:0"><b>${esc(u.name)}</b><span class="muted" dir="ltr" style="text-align:right">${esc(u.phone || u.email || '')}</span></div></div>
       <div class="card" style="padding:0 16px">
         <a class="kv" href="#/wallet"><span>المحفظة</span><b>${money(u.balance)}</b></a>
         <a class="kv" href="#/orders"><span>طلباتي وأقساطي</span><span class="muted">›</span></a>
@@ -361,7 +361,13 @@
         <label class="field">كلمة المرور<input class="input" name="password" type="password" required minlength="6" autocomplete="${isReg ? 'new-password' : 'current-password'}"></label>
         <button class="btn">${isReg ? 'إنشاء الحساب' : 'دخول'}</button>
       </form>
+      <div id="gWrap" class="col" style="gap:12px;display:none">
+        <div class="row" style="gap:10px"><span style="flex:1;height:1px;background:var(--line)"></span><span class="muted small">أو</span><span style="flex:1;height:1px;background:var(--line)"></span></div>
+        <button type="button" class="btn ghost" id="gNative" style="display:none">${GOOGLE_ICON} المتابعة عبر Google</button>
+        <div id="gBtn" style="display:flex;justify-content:center;min-height:44px"></div>
+      </div>
       <a href="${isReg ? '#/login' : '#/register'}" class="muted" style="text-align:center">${isReg ? 'لديك حساب؟ سجّل الدخول' : 'ليس لديك حساب؟ أنشئ حساباً'}</a></div>`;
+    setupGoogle();
     $('#f').onsubmit = async (e) => {
       e.preventDefault(); const btn = $('button', e.target); btn.disabled = true;
       try {
@@ -372,6 +378,39 @@
       } catch (err) { toast(err.message); btn.disabled = false; }
     };
   }
+  /* ---------- المتابعة عبر Google ---------- */
+  const GOOGLE_ICON = '<svg viewBox="0 0 48 48" style="width:20px;height:20px;stroke:none"><path fill="#EA4335" d="M24 9.5c3.5 0 6.6 1.2 9.1 3.6l6.8-6.8C35.8 2.4 30.3 0 24 0 14.6 0 6.6 5.4 2.7 13.3l7.9 6.1C12.5 13.6 17.8 9.5 24 9.5z"/><path fill="#4285F4" d="M46.5 24.5c0-1.6-.1-3.1-.4-4.5H24v9h12.7c-.6 3-2.3 5.5-4.8 7.2l7.7 6c4.5-4.2 6.9-10.3 6.9-17.7z"/><path fill="#FBBC05" d="M10.6 28.6c-.5-1.4-.8-3-.8-4.6s.3-3.2.8-4.6l-7.9-6.1C1 16.6 0 20.2 0 24s1 7.4 2.7 10.7l7.9-6.1z"/><path fill="#34A853" d="M24 48c6.5 0 11.9-2.1 15.9-5.8l-7.7-6c-2.1 1.4-4.9 2.3-8.2 2.3-6.2 0-11.5-4.1-13.4-9.8l-7.9 6.1C6.6 42.6 14.6 48 24 48z"/></svg>';
+
+  async function loginWithGoogle(credential) {
+    try {
+      const r = await api('/auth/google', { method: 'POST', body: { credential } });
+      state.token = r.token; state.user = r.user; localStorage.setItem('token', r.token);
+      toast('أهلاً ' + r.user.name); location.hash = '#/';
+    } catch (err) { toast(err.message); }
+  }
+  // يستدعيها تطبيق الأندرويد بعد تسجيل الدخول الأصلي
+  window.onGoogleCredential = (token) => loginWithGoogle(token);
+  window.onGoogleError = (msg) => { if (msg) toast(msg); };
+
+  function setupGoogle() {
+    const native = window.AndroidApp && typeof window.AndroidApp.googleSignIn === 'function' && window.AndroidApp.isGoogleAvailable && window.AndroidApp.isGoogleAvailable();
+    const clientId = state.settings.google_client_id;
+    if (native) {
+      $('#gWrap').style.display = ''; $('#gNative').style.display = '';
+      $('#gNative').onclick = () => window.AndroidApp.googleSignIn();
+      return;
+    }
+    if (!clientId || /QassithaApp/.test(navigator.userAgent)) return; // داخل WebView بدون دعم أصلي: Google يمنع الدخول
+    $('#gWrap').style.display = '';
+    const render = () => {
+      window.google.accounts.id.initialize({ client_id: clientId, callback: (r) => loginWithGoogle(r.credential), ux_mode: 'popup' });
+      window.google.accounts.id.renderButton($('#gBtn'), { theme: 'outline', size: 'large', shape: 'pill', text: 'continue_with', locale: 'ar', width: Math.min(360, $('#gBtn').clientWidth || 320) });
+    };
+    if (window.google && window.google.accounts) return render();
+    const sc = document.createElement('script'); sc.src = 'https://accounts.google.com/gsi/client'; sc.async = true; sc.onload = render;
+    document.head.appendChild(sc);
+  }
+
   const login = () => authForm(false);
   const register = () => authForm(true);
 

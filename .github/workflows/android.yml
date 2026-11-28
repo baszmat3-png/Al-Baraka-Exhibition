@@ -44,10 +44,12 @@ jobs:
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
           APP_URL: ${{ vars.APP_URL }}
+          GOOGLE_WEB_CLIENT_ID: ${{ vars.GOOGLE_WEB_CLIENT_ID }}
         run: |
           VC=$(( ${{ github.run_number }} + 1 ))
           ARGS="-PversionCode=$VC -PversionName=1.0.$VC"
           if [ -n "$APP_URL" ]; then ARGS="$ARGS -PappUrl=$APP_URL"; fi
+          if [ -n "$GOOGLE_WEB_CLIENT_ID" ]; then ARGS="$ARGS -PgoogleWebClientId=$GOOGLE_WEB_CLIENT_ID"; fi
           gradle $ARGS assembleRelease bundleRelease --no-daemon --stacktrace
           mkdir -p ../dist
           cp app/build/outputs/apk/release/app-release.apk ../dist/qassitha-1.0.$VC.apk
