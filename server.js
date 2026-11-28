@@ -158,6 +158,12 @@ const PORT = process.env.PORT || 3000;
     try {
       // مصغّرات أصغر (500px) لتفادي فشل التوليد عندما تكون الصورة الأصلية أصغر من 960px
       await db.query(`UPDATE products SET images = replace(images::text, '/960px-', '/500px-')::jsonb WHERE image_credit IS NOT NULL AND images::text LIKE '%/960px-%'`);
+      // صور فوتوغرافية حقيقية للهواتف (بدل رسومات الشاشة المطفأة) — مرة واحدة
+      if (!(await db.query("SELECT 1 FROM settings WHERE key = 'phones_commons_v1'")).rowCount) {
+        const pr = await require('./src/autoimages').refreshPhoneImages();
+        await db.query("INSERT INTO settings (key, value) VALUES ('phones_commons_v1', 'true') ON CONFLICT DO NOTHING");
+        console.log(`📱 صور الهواتف: ${pr.updated}/${pr.total} (أُزيلت ${pr.cleared} خاطئة)`, pr.missed.length ? 'بدون صورة: ' + pr.missed.join('، ') : '');
+      }
       const done = await db.query("SELECT 1 FROM settings WHERE key = 'images_wiki_v3'");
       if (done.rowCount) return;
       const r = await require('./src/autoimages').fillMissingImages();

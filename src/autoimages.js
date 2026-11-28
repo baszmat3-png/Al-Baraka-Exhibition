@@ -152,4 +152,84 @@ async function fillMissingImages({ onlyEmpty = true } = {}) {
   return { updated, total: rows.length, missed: [...new Set(missed)] };
 }
 
-module.exports = { fillMissingImages, titleFor };
+// ===== صور الهواتف: صور فوتوغرافية حقيقية (JPEG) من ويكيميديا كومنز بدل رسومات الشاشة المطفأة =====
+const VARIANTS = ['pro', 'max', 'plus', 'mini', 'ultra', 'fe', 'edge', 'lite', 'air', 'e', 'flip', 'fold', 'duo'];
+const BAD = /\b(logo|box|boxes|packag\w*|store|shop|building|headquarter\w*|hq|tower|office|screenshot|ui|wallpaper|keynote|event|chart|comparison|icon|case|cases|teardown|motherboard|board|battery|chip|soc|sim|tray|cable|charger|map|flag|sign|billboard|advert\w*|poster|banner|launch|stage|presentation|person|people|ceo|dummy|mockup|benchmark|diagram|label|receipt|bag)\b/;
+const norm = (s) => String(s).toLowerCase()
+  .replace(/^file:/, '').replace(/\.(jpe?g|png|webp|tiff?|gif)$/i, '')
+  .replace(/\+/g, ' plus ').replace(/[_\-().,]/g, ' ')
+  .replace(/([a-z])(\d)/g, '$1 $2').replace(/(\d)([a-z])/g, '$1 $2')
+  .replace(/\s+/g, ' ').trim();
+
+function modelTokens(name) {
+  return norm(String(name).replace(/\((\d{4})\)/, '$1')).split(' ').filter(Boolean);
+}
+
+/** هل اسم الملف يطابق الموديل بالضبط (دون موديلات مشابهة)؟ يعيد درجة أو -1 */
+function scoreFile(fileTitle, tokens) {
+  const t = ' ' + norm(fileTitle) + ' ';
+  if (BAD.test(t)) return -1;
+  for (const k of tokens) {
+    if (k === 'galaxy' || /^\d{4}$/.test(k)) continue; // اختياري
+    if (!t.includes(' ' + k + ' ')) return -1;
+  }
+  for (const v of VARIANTS) if (!tokens.includes(v) && t.includes(' ' + v + ' ')) return -1;
+  // آخر رمز رقمي يجب ألا يتبعه رقم آخر (Z Flip ≠ Z Flip 3 ، iPhone 12 ≠ iPhone 12 5)
+  const last = tokens[tokens.length - 1];
+  const re = new RegExp(' ' + last + ' (\\d{1,2}) ');
+  const m = t.match(re); if (m && !tokens.includes(m[1]) && !/^\d{4}$/.test(m[1])) return -1;
+  let s = 10;
+  if (/\b(back|rear|front|screen|display|home|lock|on|in hand|hand|colou?rs?|unboxed|photo)\b/.test(t)) s += 3;
+  if (/\b(render|official|press)\b/.test(t)) s -= 4; // غالباً رسومات بشاشة سوداء
+  return s;
+}
+
+async function commonsPhotoFor(name, wiki) {
+  const tokens = modelTokens(name);
+  const queries = [name.replace(/[()]/g, ''), wiki].filter((q, i, arr) => q && arr.indexOf(q) === i);
+  for (const q of queries) {
+    const j = await getJsonRetry('https://commons.wikimedia.org/w/api.php?action=query&format=json&generator=search&gsrnamespace=6&gsrlimit=40'
+      + '&prop=imageinfo&iiprop=url|size|mime&iiurlwidth=500&gsrsearch=' + encodeURIComponent(q + ' filemime:image/jpeg'));
+    await sleep(900);
+    const pages = j && j.query && Object.values(j.query.pages || {});
+    if (!pages || !pages.length) continue;
+    const scored = pages.map((p) => {
+      const ii = (p.imageinfo || [])[0];
+      if (!ii || !/jpe?g/i.test(ii.mime || '') || (ii.width || 0) < 400) return null;
+      const tk = q === wiki ? modelTokens(wiki.replace(/\(.*?\)/g, '')) : tokens;
+      let s = scoreFile(p.title, tk);
+      if (s < 0) return null;
+      if (ii.width >= 1000) s += 1;
+      return { s: s - (p.index || 0) / 100, url: ii.thumburl || ii.url, credit: ii.descriptionurl };
+    }).filter(Boolean).sort((a, b) => b.s - a.s);
+    if (scored.length) return { url: scored[0].url, credit: scored[0].credit };
+  }
+  return null;
+}
+
+/** يستبدل صور هواتف الكتالوج (التلقائية فقط، لا يمس الصور المرفوعة يدوياً) بصور فوتوغرافية مطابقة للموديل */
+async function refreshPhoneImages() {
+  const { rows } = await query("SELECT id, name, images, image_credit FROM products WHERE type = 'phone' AND (images = '[]'::jsonb OR image_credit IS NOT NULL) ORDER BY id");
+  let updated = 0, cleared = 0; const missed = [];
+  for (const p of rows) {
+    const wiki = PHONE_WIKI.get(String(p.name).toLowerCase());
+    if (!wiki) continue;
+    let img = null;
+    try { img = await commonsPhotoFor(p.name, wiki); } catch (_) { img = null; }
+    if (img) {
+      await query('UPDATE products SET images = $1, image_credit = $2, updated_at = now() WHERE id = $3', [JSON.stringify([img.url]), img.credit, p.id]);
+      updated++;
+    } else {
+      missed.push(p.name);
+      // صورة سابقة لا تخص الموديل (مثل صورة مبنى الشركة) ← نعرض الصورة الموحدة بدلها
+      const cur = decodeURIComponent(String(p.image_credit || '').split('File:').pop());
+      if (p.image_credit && scoreFile(cur, modelTokens(wiki.replace(/\(.*?\)/g, ''))) < 0 && scoreFile(cur, modelTokens(p.name)) < 0) {
+        await query("UPDATE products SET images = '[]'::jsonb, image_credit = NULL, updated_at = now() WHERE id = $1", [p.id]);
+        cleared++;
+      }
+    }
+  }
+  return { updated, cleared, total: rows.length, missed };
+}
+
+module.exports = { fillMissingImages, titleFor, refreshPhoneImages, scoreFile, modelTokens };
