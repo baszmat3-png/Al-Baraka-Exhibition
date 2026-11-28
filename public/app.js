@@ -246,8 +246,9 @@
           <div id="codeMsg" class="small"></div>
           <div class="sum" id="sum"></div>
         </div>` : '<div class="card pad empty">هذا المنتج غير متاح حالياً</div>'}
+        ${(p.specs || []).length ? `<div class="card pad"><span class="h2">المواصفات</span>${p.specs.filter((x) => x.k !== 'ملاحظة').map((x) => `<div class="kv"><span class="muted">${esc(x.k)}</span><b style="text-align:left">${esc(x.v)}</b></div>`).join('')}
+          ${p.specs.some((x) => x.k === 'ملاحظة') ? `<span class="muted small" style="display:block;margin-top:8px">${esc(p.specs.find((x) => x.k === 'ملاحظة').v)}</span>` : ''}</div>` : ''}
         ${p.description ? `<div class="card pad"><span class="h2">الوصف</span><p style="white-space:pre-line;line-height:1.8;margin:8px 0 0">${esc(p.description)}</p></div>` : ''}
-        ${(p.specs || []).length ? `<div class="card pad"><span class="h2">المواصفات</span>${p.specs.map((x) => `<div class="kv"><span class="muted">${esc(x.k)}</span><b>${esc(x.v)}</b></div>`).join('')}</div>` : ''}
         ${p.image_credit ? `<a class="muted" style="font-size:11px;text-align:center;opacity:.6" href="${esc(p.image_credit)}" target="_blank" rel="noopener">الصورة توضيحية · المصدر</a>` : ''}
         ${s.whatsapp ? `<a class="btn ghost" href="https://wa.me/${esc(String(s.whatsapp).replace(/\D/g, ''))}?text=${encodeURIComponent('استفسار عن: ' + p.name)}" target="_blank" rel="noopener">${icon.wa} استفسار عبر واتساب</a>` : ''}
       </div>

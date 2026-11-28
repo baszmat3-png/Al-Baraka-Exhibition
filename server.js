@@ -274,6 +274,19 @@ const PORT = process.env.PORT || 3000;
       await db.query(`UPDATE products SET images = replace(images::text, '/960px-', '/500px-')::jsonb WHERE image_credit IS NOT NULL AND images::text LIKE '%/960px-%'`);
       // تنظيف روابط ويكيميديا من ?utm_… (كانت تجعل المسار غير صحيح)
       await db.query(`UPDATE products SET images = regexp_replace(images::text, '\\?utm_[^/"]*', '', 'g')::jsonb WHERE images::text LIKE '%?utm_%'`);
+      // مواصفات تلقائية للسيارات والهواتف التي بلا مواصفات (تُكمَل عند كل تشغيل، لا تمس ما عدّلته الإدارة)
+      try {
+        const { carSpecs, DEMO_PHONES } = require('./src/carspecs');
+        const { rows: empty } = await db.query(`SELECT id, type, name, year, trim, specs FROM products
+          WHERE specs = '[]'::jsonb OR (type = 'phone' AND jsonb_array_length(specs) <= 2 AND specs::text LIKE '%الحالة%')`);
+        let n = 0;
+        for (const p of empty) {
+          let sp = p.type === 'car' ? carSpecs(p.name, p.year) : DEMO_PHONES[p.name] ? [...DEMO_PHONES[p.name], { k: 'السعة', v: p.trim || '' }, { k: 'الحالة', v: 'جديد' }].filter((x) => x.v) : null;
+          if (!sp) continue;
+          await db.query('UPDATE products SET specs = $1 WHERE id = $2', [JSON.stringify(sp), p.id]); n++;
+        }
+        if (n) console.log(`📋 أُضيفت مواصفات لـ ${n} منتج`);
+      } catch (e) { console.error('مواصفات:', e.message); }
       // صور فوتوغرافية حقيقية للهواتف (بدل رسومات الشاشة المطفأة) — مرة واحدة
       if (!(await db.query("SELECT 1 FROM settings WHERE key = 'phones_commons_v1'")).rowCount) {
         const pr = await require('./src/autoimages').refreshPhoneImages();

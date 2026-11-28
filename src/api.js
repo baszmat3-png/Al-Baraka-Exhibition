@@ -300,8 +300,9 @@ r.post('/my/listings', requireUser, actionLimiter, wrap(async (req, res) => {
   const pend = await query("SELECT count(*)::int AS c FROM products WHERE owner_id = $1 AND approval = 'pending'", [req.user.id]);
   if (pend.rows[0].c >= 5) return res.status(400).json({ error: 'لديك 5 عروض بانتظار المراجعة، انتظر موافقة الإدارة' });
   const f = await listingFields(req.user, req.body || {});
-  const { rows } = await query(`INSERT INTO products (type,name,brand,year,mileage,trim,city,price,description,images,owner_id,approval,status,installment_allowed,sort)
-    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,'pending','hidden',FALSE,0) RETURNING id`, [...f, req.user.id]);
+  const sp = f[0] === 'car' ? require('./carspecs').carSpecs(f[1], f[3]) : null;
+  const { rows } = await query(`INSERT INTO products (type,name,brand,year,mileage,trim,city,price,description,images,owner_id,approval,status,installment_allowed,sort,specs)
+    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,'pending','hidden',FALSE,0,$12) RETURNING id`, [...f, req.user.id, JSON.stringify(sp || [])]);
   try { require('./whatsapp').notify('admin_new_order', null, { order: 'عرض #' + rows[0].id, name: req.user.name, phone: req.user.phone || '', product: f[1], plan: 'عرض للبيع من مستخدم — بانتظار الموافقة', amount: f[7] + '$' }); } catch (_) { /* اختياري */ }
   res.json({ ok: true, id: rows[0].id });
 }));
