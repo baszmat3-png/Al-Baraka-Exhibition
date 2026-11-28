@@ -411,8 +411,8 @@
     document.head.appendChild(sc);
   }
 
-  const login = () => authForm(false);
-  const register = () => authForm(true);
+  function login() { return authForm(false); }
+  function register() { return authForm(true); }
 
   /* ---------- عام ---------- */
   function sheet(html, bind) {
