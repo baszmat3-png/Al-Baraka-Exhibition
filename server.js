@@ -73,22 +73,23 @@ async function seedAdmin() {
   }
 }
 
+// إضافة قائمة المركبات الأولية مرة واحدة فقط (بعدها تُدار من لوحة التحكم)
+async function seedCatalog() {
+  const done = await db.query("SELECT 1 FROM settings WHERE key = 'catalog_v1'");
+  if (done.rowCount) return;
+  const cars = require('./src/catalog');
+  for (const [i, c] of cars.entries()) {
+    await db.query(`INSERT INTO products (type,name,brand,year,mileage,trim,city,price,featured,badge,sort)
+      VALUES ('car',$1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`, [...c, i]);
+  }
+  await db.query("INSERT INTO settings (key, value) VALUES ('catalog_v1', 'true')");
+  console.log(`✅ تمت إضافة ${cars.length} مركبة`);
+}
+
 async function seedDemo() {
   if (process.env.SEED_DEMO !== 'true') return;
-  const n = await db.query('SELECT count(*)::int AS n FROM products');
+  const n = await db.query("SELECT count(*)::int AS n FROM products WHERE type = 'phone'");
   if (n.rows[0].n > 0) return;
-  const cars = [
-    ['تويوتا لاند كروزر', 'Toyota', 2025, '60,000 كم', 'GX.R Limited', 'بغداد', 69000, true, 'الأكثر طلباً'],
-    ['هيونداي توسان', 'Hyundai', 2025, '9,600 كم', 'Mid', 'بغداد', 21500, true, 'جديدة'],
-    ['جيب جراند شيروكي', 'Jeep', 2024, '39,000 كم', 'Overland', 'الأنبار', 43000, false, null],
-    ['تويوتا كامري', 'Toyota', 2025, '51,000 ميل', 'SE', 'الفلوجة', 23000, false, null],
-    ['كيا سورينتو', 'Kia', 2023, '36,000 كم', 'Top Grade', 'بغداد', 25000, false, null],
-    ['كيا سبورتاج', 'Kia', 2024, '25,500 كم', 'GT-Line', 'بغداد', 22500, false, null]
-  ];
-  for (const [i, c] of cars.entries()) {
-    await db.query(`INSERT INTO products (type,name,brand,year,mileage,trim,city,price,featured,badge,sort,specs)
-      VALUES ('car',$1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`, [...c, i, JSON.stringify([{ k: 'ناقل الحركة', v: 'أوتوماتيك' }])]);
-  }
   const phones = [['آيفون 17 برو', 'Apple', '256GB', 1350], ['سامسونج S25 ألترا', 'Samsung', '512GB', 1200], ['شاومي 15', 'Xiaomi', '256GB', 650]];
   for (const p of phones) {
     await db.query(`INSERT INTO products (type,name,brand,trim,price,specs) VALUES ('phone',$1,$2,$3,$4,$5)`,
@@ -102,6 +103,7 @@ const PORT = process.env.PORT || 3000;
 (async () => {
   await db.init();
   await seedAdmin();
+  await seedCatalog();
   await seedDemo();
   app.listen(PORT, () => console.log(`🚀 يعمل على المنفذ ${PORT}`));
 })().catch((e) => { console.error(e); process.exit(1); });
