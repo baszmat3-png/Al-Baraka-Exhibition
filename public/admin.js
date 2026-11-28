@@ -43,8 +43,8 @@
   }
 
   function modal(html, bind) {
-    const m = $('#modal'); m.innerHTML = `<div class="dlg">${html}</div>`; m.hidden = false;
-    const close = () => { m.hidden = true; m.innerHTML = ''; };
+    const m = $('#modal'); m.innerHTML = `<div class="dlg">${html}</div>`; m.style.display = 'flex';
+    const close = () => { m.style.display = 'none'; m.innerHTML = ''; };
     m.onclick = (e) => { if (e.target === m || e.target.hasAttribute('data-close')) close(); };
     bind && bind(m, close);
   }
@@ -55,7 +55,7 @@
   };
 
   /* ---------- تسجيل الدخول ---------- */
-  function showLogin() { $('#shell').hidden = true; $('#login').hidden = false; localStorage.removeItem('admin_token'); }
+  function showLogin() { $('#shell').style.display = 'none'; $('#modal').style.display = 'none'; $('#login').style.display = 'flex'; localStorage.removeItem('admin_token'); }
   $('#loginForm').onsubmit = async (e) => {
     e.preventDefault();
     try {
@@ -69,8 +69,8 @@
   $('#menuBtn').onclick = () => $('#side').classList.toggle('open');
 
   /* ---------- التنقل ---------- */
-  const pages = { dashboard, orders, overdue, products, banners, codes, users, settings: settingsPage, security };
-  const titles = { dashboard: 'الرئيسية', orders: 'الطلبات', overdue: 'الأقساط المتأخرة', products: 'المنتجات', banners: 'سلايدر الإعلانات', codes: 'أكواد الخصم', users: 'المستخدمون والمحفظة', settings: 'الإعدادات والتصميم', security: 'الأمان والسجل' };
+  const pages = { dashboard, orders, overdue, products, banners, codes, users, whatsapp: whatsappPage, settings: settingsPage, security };
+  const titles = { dashboard: 'الرئيسية', orders: 'الطلبات', overdue: 'الأقساط المتأخرة', products: 'المنتجات', banners: 'سلايدر الإعلانات', codes: 'أكواد الخصم', users: 'المستخدمون والمحفظة', whatsapp: 'ربط واتساب (WP Sender)', settings: 'الإعدادات والتصميم', security: 'الأمان والسجل' };
   async function go(name) {
     if (!pages[name]) name = 'dashboard';
     location.hash = name;
@@ -85,7 +85,7 @@
     try {
       const me = await api('/me'); if (me.role !== 'admin') return showLogin();
       settings = await api('/admin/settings');
-      $('#login').hidden = true; $('#shell').hidden = false;
+      $('#login').style.display = 'none'; $('#shell').style.display = 'flex';
       $('#adminName').textContent = me.name; $('#brandName').textContent = settings.app_name;
       document.documentElement.style.setProperty('--ink', settings.primary_color); document.documentElement.style.setProperty('--accent', settings.accent_color);
       go((location.hash || '#dashboard').slice(1));
@@ -356,12 +356,16 @@
     const d = await api('/admin/users/' + id); const u = d.user;
     modal(`<h3>${esc(u.name)} <small class="muted" dir="ltr">${esc(u.phone || u.email || '')}</small></h3>
       <div class="stats"><div class="card stat dark"><span class="muted">الرصيد</span><b>${money(u.balance)}</b></div><div class="card stat"><span class="muted">الطلبات</span><b>${d.orders.length}</b></div><div class="card stat"><span class="muted">منذ</span><b style="font-size:15px">${new Date(u.created_at).toLocaleDateString('ar-IQ')}</b></div></div>
-      <div class="actions"><button class="btn accent" id="w">شحن / خصم</button><button class="btn" id="blk">${u.blocked ? 'إلغاء الإيقاف' : 'إيقاف الحساب'}</button><button class="btn" id="rp">تعيين كلمة مرور</button><button class="btn" id="role">${u.role === 'admin' ? 'إزالة صلاحية الأدمن' : 'جعله أدمن'}</button></div>
+      <div class="actions"><button class="btn accent" id="w">شحن / خصم</button><button class="btn" id="blk">${u.blocked ? 'إلغاء الإيقاف' : 'إيقاف الحساب'}</button><button class="btn" id="rp">تعيين كلمة مرور</button><button class="btn" id="waMsg">💬 رسالة واتساب</button><button class="btn" id="role">${u.role === 'admin' ? 'إزالة صلاحية الأدمن' : 'جعله أدمن'}</button></div>
       <b>سجل المحفظة</b>
       <div class="tablewrap"><table style="min-width:0"><thead><tr><th>التاريخ</th><th>النوع</th><th>المبلغ</th><th>الرصيد بعدها</th><th>ملاحظة</th><th>بواسطة</th></tr></thead><tbody>
       ${d.transactions.map((t) => `<tr><td><small>${date(t.created_at)}</small></td><td>${txType[t.type] || t.type}</td><td class="${Number(t.amount) > 0 ? 'ok' : 'err'}">${Number(t.amount) > 0 ? '+' : ''}${money(t.amount)}</td><td>${money(t.balance_after)}</td><td>${esc(t.note || '')}</td><td>${esc(t.admin_name || 'النظام')}</td></tr>`).join('') || '<tr><td colspan="6" class="empty">لا توجد حركات</td></tr>'}
       </tbody></table></div><div class="foot"><button class="btn" data-close>إغلاق</button></div>`, (m, close) => {
       $('#w', m).onclick = () => walletDialog(u, () => userDetail(id, after));
+      $('#waMsg', m).onclick = async () => {
+        const msg = prompt('نص الرسالة (يمكنك استخدام {name})'); if (!msg) return;
+        try { await api('/admin/whatsapp/send', { method: 'POST', body: { userId: id, message: msg } }); toast('تم الإرسال عبر واتساب'); } catch (e) { toast(e.message); }
+      };
       $('#blk', m).onclick = async () => { await api(`/admin/users/${id}/block`, { method: 'POST', body: {} }).catch((e) => toast(e.message)); close(); after(); };
       $('#rp', m).onclick = async () => { const pw = prompt('كلمة المرور الجديدة (6 أحرف على الأقل)'); if (!pw) return; try { await api(`/admin/users/${id}/reset-password`, { method: 'POST', body: { newPassword: pw } }); toast('تم التغيير'); } catch (e) { toast(e.message); } };
       $('#role', m).onclick = async () => { const pw = prompt('أدخل كلمة مرورك كأدمن للتأكيد'); if (!pw) return; try { await api(`/admin/users/${id}/role`, { method: 'POST', body: { role: u.role === 'admin' ? 'user' : 'admin', password: pw } }); toast('تم'); close(); after(); } catch (e) { toast(e.message); } };
@@ -412,6 +416,67 @@
       try { settings = await api('/admin/settings', { method: 'PUT', body: formData(e.target) }); toast('تم حفظ الإعدادات — تظهر في التطبيق فوراً'); start(); }
       catch (err) { toast(err.message); }
     };
+  }
+
+  /* ---------- ربط واتساب ---------- */
+  async function whatsappPage() {
+    const c = await api('/admin/whatsapp');
+    const evNames = Object.keys(c.labels);
+    const last = c.last;
+    page.innerHTML = `
+      <div class="card" style="border-color:${c.wa_enabled && c.has_key ? '#86EFAC' : '#E5E7EB'}">
+        <div class="toolbar" style="justify-content:space-between"><b>${c.wa_enabled && c.has_key ? '🟢 الربط مفعّل' : '⚪ الربط متوقف'}</b>
+        <span class="muted">آخر 24 ساعة: <b class="ok">${c.stats24h.ok}</b> ناجحة · <b class="err">${c.stats24h.failed}</b> فاشلة</span></div>
+        <p class="muted" style="margin:8px 0 0">الإعدادات تُحفظ في قاعدة البيانات وتعمل فوراً بلا إعادة تشغيل السيرفر.</p>
+      </div>
+      ${last ? `<div class="card" style="border-color:${last.ok ? '#86EFAC' : '#FECACA'}">
+        <div class="toolbar" style="justify-content:space-between"><b class="${last.ok ? 'ok' : 'err'}">${last.ok ? '✅ آخر إرسال نجح' : '❌ آخر إرسال فشل'}</b><span class="muted">المفتاح: <span dir="ltr">${esc(c.wa_api_key_masked || '—')}</span></span></div>
+        <div class="muted" style="margin-top:8px">آخر إرسال: ${date(last.created_at)} — <span dir="ltr">${esc(last.phone || '')}</span> — ${esc(c.labels[last.event] || last.event)}${last.ok ? '' : ` — <span class="err">${esc(last.error || '')}</span>`}</div></div>` : ''}
+      <form id="wf" class="col" style="display:flex;flex-direction:column;gap:18px">
+        <div class="card"><b>⚙️ الإعداد</b><div class="form" style="margin-top:12px">
+          <label class="check full"><input type="checkbox" name="wa_enabled" ${c.wa_enabled ? 'checked' : ''}> تفعيل الإرسال عبر واتساب</label>
+          <label>رقم واتساب المرسِل (المربوط في WP Sender)<input name="wa_sender_phone" dir="ltr" value="${esc(c.wa_sender_phone || '')}" placeholder="+9647xxxxxxxxx"></label>
+          <label>مفتاح API (X-API-Key)<input name="wa_api_key" dir="ltr" autocomplete="off" placeholder="${c.has_key ? 'محفوظ — اتركه فارغاً لإبقائه' : 'wps_...'}"></label>
+          <label>رقم الإدارة لاستلام تنبيهات الطلبات<input name="wa_admin_phone" dir="ltr" value="${esc(c.wa_admin_phone || '')}" placeholder="07xxxxxxxxx"></label>
+          <label class="check"><input type="checkbox" name="wa_otp_enabled" ${c.wa_otp_enabled ? 'checked' : ''}> تشغيل إرسال رموز التحقق عبر واتساب عند التسجيل</label>
+          <details class="full"><summary class="muted" style="cursor:pointer">▾ متقدم: رابط API والجلسة</summary><div class="form" style="margin-top:10px">
+            <label>رابط API<input name="wa_base_url" dir="ltr" value="${esc(c.wa_base_url || '')}"></label>
+            <label>معرّف الجلسة (اختياري)<input name="wa_session" dir="ltr" value="${esc(c.wa_session || '')}" placeholder="الافتراضية"></label></div></details>
+        </div></div>
+        <div class="card"><b>🔔 الإشعارات التلقائية</b><p class="muted" style="margin:6px 0 10px">المتغيرات المتاحة: {name} {amount} {balance} {product} {order} {monthly} {months} {n} {due} {remaining} {note} {phone} {plan} {app}</p>
+          ${evNames.map((k) => `<div style="border-top:1px solid #F1F5F9;padding:12px 0">
+            <label class="check"><input type="checkbox" data-ev="${k}" ${c.wa_events[k] ? 'checked' : ''}> <b>${esc(c.labels[k])}</b></label>
+            <textarea data-tpl="${k}" style="margin-top:8px;min-height:80px">${esc(c.wa_templates[k])}</textarea></div>`).join('')}
+        </div>
+        <div class="card"><b>⏰ تذكير الأقساط</b><div class="form" style="margin-top:12px">
+          <label class="check"><input type="checkbox" name="wa_auto_reminders" ${c.wa_auto_reminders ? 'checked' : ''}> تذكير تلقائي (مرة يومياً لكل قسط)</label>
+          <label>التذكير قبل الاستحقاق بـ (أيام)<input type="number" min="0" max="30" name="wa_remind_days" value="${esc(c.wa_remind_days)}"></label>
+          <div class="full"><button type="button" class="btn" id="remindNow">إرسال التذكيرات الآن</button></div></div></div>
+        <div class="toolbar"><button class="btn primary" type="submit">💾 حفظ وتشغيل</button></div>
+      </form>
+      <div class="card"><b>🧪 تجربة الإرسال</b><div class="toolbar" style="margin-top:10px"><input id="tp" dir="ltr" placeholder="07xxxxxxxxx" value="${esc(c.wa_admin_phone || '')}"><button class="btn" id="testBtn">إرسال رسالة تجربة</button></div></div>
+      <div class="card"><b>سجل الإرسال</b><div class="tablewrap" style="margin-top:10px;border:0"><table><thead><tr><th>الوقت</th><th>الرقم</th><th>النوع</th><th>الحالة</th><th>الرسالة</th></tr></thead><tbody id="wl"></tbody></table></div></div>`;
+    $('#wf').onsubmit = async (e) => {
+      e.preventDefault();
+      const f = formData(e.target); const ev = {}, tpl = {};
+      page.querySelectorAll('[data-ev]').forEach((el) => { ev[el.dataset.ev] = el.checked; });
+      page.querySelectorAll('[data-tpl]').forEach((el) => { tpl[el.dataset.tpl] = el.value; });
+      try { await api('/admin/whatsapp', { method: 'PUT', body: { ...f, wa_events: ev, wa_templates: tpl } }); toast('تم الحفظ والتشغيل'); whatsappPage(); } catch (err) { toast(err.message); }
+    };
+    $('#testBtn').onclick = async (e) => {
+      e.target.disabled = true;
+      try { await api('/admin/whatsapp/test', { method: 'POST', body: { phone: $('#tp').value } }); toast('✅ تم إرسال رسالة التجربة'); } catch (err) { toast(err.message); }
+      e.target.disabled = false; whatsappPage();
+    };
+    $('#remindNow').onclick = async (e) => {
+      e.target.disabled = true;
+      try { const r = await api('/admin/whatsapp/remind', { method: 'POST', body: {} }); toast(r.skipped ? r.skipped : `أُرسل ${r.sent} تذكير${r.failed ? ` · فشل ${r.failed}` : ''}`); } catch (err) { toast(err.message); }
+      e.target.disabled = false;
+    };
+    const log = await api('/admin/whatsapp/log');
+    $('#wl').innerHTML = log.map((l) => `<tr><td><small>${date(l.created_at)}</small></td><td dir="ltr">${esc(l.phone || '')}</td><td>${esc(c.labels[l.event] || l.event)}</td>
+      <td>${l.ok ? '<span class="tag t-green">نجح</span>' : `<span class="tag t-red" title="${esc(l.error || '')}">فشل</span><br><small class="err">${esc(l.error || '')}</small>`}</td>
+      <td><small style="white-space:pre-line;display:block;max-width:320px">${esc(String(l.message || '').slice(0, 160))}</small></td></tr>`).join('') || '<tr><td colspan="5" class="empty">لا توجد رسائل بعد</td></tr>';
   }
 
   /* ---------- الأمان ---------- */

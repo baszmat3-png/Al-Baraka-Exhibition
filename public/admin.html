@@ -9,10 +9,10 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="/admin.css?v=1795863495">
+<link rel="stylesheet" href="/admin.css?v=1795863949">
 </head>
 <body>
-<div id="login" class="login" hidden>
+<div id="login" class="login" style="display:none">
   <form id="loginForm" class="box">
     <h1>لوحة التحكم</h1>
     <p class="muted">سجّل الدخول بحساب الأدمن</p>
@@ -22,7 +22,7 @@
   </form>
 </div>
 
-<div id="shell" class="shell" hidden>
+<div id="shell" class="shell" style="display:none">
   <aside class="side" id="side">
     <div class="brand"><span class="logo" id="brandLogo">ق</span><div><b id="brandName">قسّطها</b><small>لوحة التحكم</small></div></div>
     <nav id="menu">
@@ -33,6 +33,7 @@
       <a data-page="banners">🖼️ <span>سلايدر الإعلانات</span></a>
       <a data-page="codes">🏷️ <span>أكواد الخصم</span></a>
       <a data-page="users">👥 <span>المستخدمون والمحفظة</span></a>
+      <a data-page="whatsapp">💬 <span>ربط واتساب</span></a>
       <a data-page="settings">🎨 <span>الإعدادات والتصميم</span></a>
       <a data-page="security">🔒 <span>الأمان والسجل</span></a>
     </nav>
@@ -43,8 +44,8 @@
     <section id="page" class="page"></section>
   </div>
 </div>
-<div id="modal" class="modal" hidden></div>
+<div id="modal" class="modal" style="display:none"></div>
 <div id="toast" class="toast" role="status" aria-live="polite"></div>
-<script src="/admin.js?v=1795863495"></script>
+<script src="/admin.js?v=1795863949"></script>
 </body>
 </html>

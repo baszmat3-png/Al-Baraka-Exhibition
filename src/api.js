@@ -6,6 +6,7 @@ const { query, tx, getSettings } = require('./db');
 const { issueToken, requireUser } = require('./auth');
 const { applyTx } = require('./wallet');
 const { evaluateDiscount, computePlan } = require('./pricing');
+const wa = require('./whatsapp');
 
 const r = express.Router();
 const wrap = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
@@ -46,7 +47,7 @@ r.get('/bootstrap', wrap(async (req, res) => {
   const banners = await query(`SELECT id, title, image, link FROM banners
     WHERE active AND (starts_at IS NULL OR starts_at <= now()) AND (ends_at IS NULL OR ends_at >= now())
     ORDER BY sort, id`);
-  res.json({ settings: { ...publicSettings(s), google_client_id: process.env.GOOGLE_CLIENT_ID || '' }, banners: banners.rows });
+  res.json({ settings: { ...publicSettings(s), google_client_id: process.env.GOOGLE_CLIENT_ID || '', wa_otp: await wa.otpEnabled() }, banners: banners.rows });
 }));
 
 r.post('/banners/:id/click', wrap(async (req, res) => {
@@ -85,14 +86,31 @@ r.post('/quote', actionLimiter, wrap(async (req, res) => {
 }));
 
 /* ---------- حساب ---------- */
+const otpLimiter = rateLimit({ windowMs: 10 * 60 * 1000, max: 5, standardHeaders: true, legacyHeaders: false,
+  message: { error: 'طلبات رموز كثيرة، حاول بعد 10 دقائق' } });
+r.post('/auth/otp', otpLimiter, wrap(async (req, res) => {
+  const ph = normPhone(req.body && req.body.phone);
+  if (!/^0?7\d{9}$/.test(ph)) return res.status(400).json({ error: 'رقم هاتف عراقي غير صالح (07xxxxxxxxx)' });
+  const exists = await query('SELECT 1 FROM users WHERE phone = $1', [ph]);
+  if (exists.rowCount) return res.status(400).json({ error: 'الرقم مسجّل مسبقاً' });
+  try { await wa.sendOtp(ph); } catch (e) { return res.status(400).json({ error: 'تعذّر إرسال الرمز: ' + e.message }); }
+  res.json({ ok: true, expires_in: 300 });
+}));
+
 r.post('/auth/register', authLimiter, wrap(async (req, res) => {
-  const { name, phone, password, city } = req.body || {};
+  const { name, phone, password, city, code } = req.body || {};
   const ph = normPhone(phone);
   if (!name || String(name).trim().length < 2) return res.status(400).json({ error: 'الاسم مطلوب' });
   if (!/^0?7\d{9}$/.test(ph)) return res.status(400).json({ error: 'رقم هاتف عراقي غير صالح (07xxxxxxxxx)' });
   if (!password || String(password).length < 6) return res.status(400).json({ error: 'كلمة المرور 6 أحرف على الأقل' });
   const exists = await query('SELECT 1 FROM users WHERE phone = $1', [ph]);
   if (exists.rowCount) return res.status(400).json({ error: 'الرقم مسجّل مسبقاً' });
+  if (await wa.otpEnabled()) {
+    if (!code) return res.status(400).json({ error: 'أدخل رمز التحقق المرسل على واتساب', needOtp: true });
+    let valid = false;
+    try { valid = await wa.verifyOtp(ph, code); } catch (e) { return res.status(400).json({ error: 'تعذّر التحقق: ' + e.message }); }
+    if (!valid) return res.status(400).json({ error: 'رمز التحقق غير صحيح أو منتهي' });
+  }
   const hash = await bcrypt.hash(String(password), 11);
   const { rows } = await query('INSERT INTO users(name, phone, password_hash, city) VALUES ($1,$2,$3,$4) RETURNING *',
     [String(name).trim().slice(0, 80), ph, hash, city ? String(city).slice(0, 40) : null]);
@@ -159,6 +177,10 @@ r.post('/orders', requireUser, actionLimiter, wrap(async (req, res) => {
     if (plan === 'cash') await c.query("UPDATE products SET status = 'sold', updated_at = now() WHERE id = $1 AND type = 'car'", [p.id]);
     return o;
   });
+  const vars = { name: req.user.name, phone: req.user.phone || req.user.email, product: order.product_name, order: order.id,
+    amount: order.down_payment, plan: order.plan === 'cash' ? 'نقداً' : `أقساط ${order.months} شهر` };
+  wa.notify('order_created', req.user.phone, vars);
+  wa.notify('admin_new_order', null, vars);
   res.json(order);
 }));
 
@@ -193,9 +215,11 @@ r.post('/installments/:id/pay', requireUser, actionLimiter, wrap(async (req, res
     await c.query('UPDATE installments SET paid_at = now() WHERE id = $1', [i.id]);
     const left = await c.query('SELECT 1 FROM installments WHERE order_id = $1 AND paid_at IS NULL', [i.order_id]);
     if (!left.rowCount) await c.query("UPDATE orders SET status = 'completed', updated_at = now() WHERE id = $1", [i.order_id]);
-    return { ok: true };
+    const rem = await c.query('SELECT coalesce(sum(amount),0) AS r FROM installments WHERE order_id = $1 AND paid_at IS NULL', [i.order_id]);
+    return { ok: true, n: i.n, amount: i.amount, product: i.product_name, remaining: rem.rows[0].r };
   });
-  res.json(result);
+  wa.notify('installment_paid', req.user.phone, { name: req.user.name, n: result.n, amount: result.amount, product: result.product, remaining: result.remaining });
+  res.json({ ok: true });
 }));
 
 module.exports = r;

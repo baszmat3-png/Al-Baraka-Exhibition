@@ -6,6 +6,7 @@ const rateLimit = require('express-rate-limit');
 const { query, tx, getSettings, DEFAULT_SETTINGS } = require('./db');
 const { requireAdmin } = require('./auth');
 const { applyTx, integrityCheck } = require('./wallet');
+const wa = require('./whatsapp');
 
 const r = express.Router();
 const wrap = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
@@ -190,6 +191,8 @@ r.post('/users/:id/wallet', moneyLimiter, wrap(async (req, res) => {
     note: String(note).slice(0, 200), adminId: req.user.id, idemKey: `adm:${req.user.id}:${idemKey}`
   }));
   await audit(req, `wallet.${action}`, { user: Number(req.params.id), amount: value, note, tx: t.id });
+  const target = (await query('SELECT name, phone FROM users WHERE id = $1', [Number(req.params.id)])).rows[0];
+  if (target) wa.notify(action, target.phone, { name: target.name, amount: value, balance: t.balance_after });
   res.json(t);
 }));
 
@@ -252,14 +255,16 @@ r.post('/orders/:id/approve', wrap(async (req, res) => {
     }
     await c.query("UPDATE orders SET status='active', admin_note=$2, updated_at=now() WHERE id=$1", [o.id, str(req.body.note, 300)]);
     await c.query("UPDATE products SET status='sold', updated_at=now() WHERE id=$1 AND type='car'", [o.product_id]);
-    return { ok: true };
+    return { ok: true, o };
   });
   await audit(req, 'order.approve', { id: Number(req.params.id) });
-  res.json(out);
+  const cu = (await query('SELECT name, phone FROM users WHERE id = $1', [out.o.user_id])).rows[0];
+  if (cu) wa.notify('order_approved', cu.phone, { name: cu.name, order: out.o.id, product: out.o.product_name, monthly: out.o.monthly, months: out.o.months });
+  res.json({ ok: true });
 }));
 
 r.post('/orders/:id/reject', wrap(async (req, res) => {
-  await tx(async (c) => {
+  const ro = await tx(async (c) => {
     const o = (await c.query('SELECT * FROM orders WHERE id = $1 FOR UPDATE', [Number(req.params.id)])).rows[0];
     if (!o || !['pending', 'paid'].includes(o.status)) throw bad('لا يمكن رفض هذا الطلب');
     // إرجاع المبلغ المدفوع للمحفظة
@@ -273,8 +278,11 @@ r.post('/orders/:id/reject', wrap(async (req, res) => {
     }
     await c.query("UPDATE orders SET status='rejected', admin_note=$2, updated_at=now() WHERE id=$1", [o.id, str(req.body.note, 300)]);
     await c.query("UPDATE products SET status='active' WHERE id=$1 AND status='sold'", [o.product_id]);
+    return o;
   });
   await audit(req, 'order.reject', { id: Number(req.params.id), note: req.body.note });
+  const ru = (await query('SELECT name, phone FROM users WHERE id = $1', [ro.user_id])).rows[0];
+  if (ru) wa.notify('order_rejected', ru.phone, { name: ru.name, order: ro.id, product: ro.product_name, amount: ro.down_payment, note: req.body.note ? 'السبب: ' + String(req.body.note).slice(0, 200) : '' });
   res.json({ ok: true });
 }));
 
@@ -316,6 +324,69 @@ r.put('/settings', wrap(async (req, res) => {
   await audit(req, 'settings.update', changed);
   res.json(await getSettings());
 }));
+
+/* ---------- ربط واتساب (WP Sender) ---------- */
+const WA_KEYS = ['wa_enabled', 'wa_base_url', 'wa_session', 'wa_sender_phone', 'wa_admin_phone', 'wa_otp_enabled', 'wa_auto_reminders', 'wa_remind_days', 'wa_events', 'wa_templates'];
+const mask = (k) => (k ? k.slice(0, 6) + '••••••' + k.slice(-4) : '');
+
+r.get('/whatsapp', wrap(async (req, res) => {
+  const c = await wa.waConfig();
+  const last = (await query('SELECT * FROM wa_log ORDER BY id DESC LIMIT 1')).rows[0] || null;
+  const st = (await query(`SELECT count(*) FILTER (WHERE ok)::int AS ok, count(*) FILTER (WHERE NOT ok)::int AS failed
+    FROM wa_log WHERE created_at > now() - interval '24 hours'`)).rows[0];
+  const out = {}; for (const k of WA_KEYS) out[k] = c[k];
+  res.json({ ...out, wa_api_key_masked: mask(c.wa_api_key), has_key: !!c.wa_api_key, labels: wa.EVENT_LABELS, defaults: wa.WA_DEFAULTS.wa_templates, last, stats24h: st });
+}));
+
+r.put('/whatsapp', wrap(async (req, res) => {
+  const b = req.body || {};
+  const put = (k, v) => query('INSERT INTO settings (key, value) VALUES ($1,$2) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value', [k, JSON.stringify(v)]);
+  if (b.wa_base_url !== undefined) {
+    const u = String(b.wa_base_url).trim();
+    if (!/^https:\/\/[^\s]+$/i.test(u)) throw bad('رابط API يجب أن يبدأ بـ https://');
+    await put('wa_base_url', u.replace(/\/+$/, ''));
+  }
+  if (b.wa_api_key) await put('wa_api_key', String(b.wa_api_key).trim().slice(0, 200)); // فارغ = إبقاء المفتاح الحالي
+  for (const k of ['wa_enabled', 'wa_otp_enabled', 'wa_auto_reminders']) if (b[k] !== undefined) await put(k, !!b[k]);
+  for (const k of ['wa_session', 'wa_sender_phone', 'wa_admin_phone']) if (b[k] !== undefined) await put(k, String(b[k]).trim().slice(0, 60));
+  if (b.wa_remind_days !== undefined) await put('wa_remind_days', Math.max(0, Math.min(30, Number(b.wa_remind_days) || 0)));
+  if (b.wa_events && typeof b.wa_events === 'object') {
+    const ev = {}; for (const k of Object.keys(wa.EVENT_LABELS)) ev[k] = !!b.wa_events[k]; await put('wa_events', ev);
+  }
+  if (b.wa_templates && typeof b.wa_templates === 'object') {
+    const t = {}; for (const k of Object.keys(wa.EVENT_LABELS)) t[k] = String(b.wa_templates[k] || wa.WA_DEFAULTS.wa_templates[k]).slice(0, 1000); await put('wa_templates', t);
+  }
+  await audit(req, 'whatsapp.update', { enabled: b.wa_enabled, keyChanged: !!b.wa_api_key });
+  res.json({ ok: true });
+}));
+
+r.post('/whatsapp/test', wrap(async (req, res) => {
+  const c = await wa.waConfig();
+  const phone = req.body.phone || c.wa_admin_phone;
+  if (!phone) throw bad('أدخل رقماً للتجربة');
+  try { await wa.sendRaw(c, phone, String(req.body.message || `✅ رسالة تجربة من ${c._settings.app_name}`).slice(0, 1000), 'test'); }
+  catch (e) { throw bad('فشل الإرسال: ' + e.message); }
+  res.json({ ok: true });
+}));
+
+r.post('/whatsapp/send', wrap(async (req, res) => {
+  const c = await wa.waConfig();
+  const u = (await query('SELECT name, phone FROM users WHERE id = $1', [Number(req.body.userId)])).rows[0];
+  if (!u || !u.phone) throw bad('المستخدم ليس لديه رقم هاتف');
+  const msg = wa.fill(String(req.body.message || ''), { name: u.name, app: c._settings.app_name });
+  if (!msg) throw bad('اكتب الرسالة');
+  try { await wa.sendRaw(c, u.phone, msg.slice(0, 1500), 'manual'); } catch (e) { throw bad('فشل الإرسال: ' + e.message); }
+  await audit(req, 'whatsapp.send', { user: Number(req.body.userId) });
+  res.json({ ok: true });
+}));
+
+r.post('/whatsapp/remind', wrap(async (req, res) => {
+  const out = await wa.sendDueReminders({ force: true });
+  await audit(req, 'whatsapp.remind', out);
+  res.json(out);
+}));
+
+r.get('/whatsapp/log', wrap(async (req, res) => res.json((await query('SELECT * FROM wa_log ORDER BY id DESC LIMIT 200')).rows)));
 
 /* ---------- الأمان ---------- */
 r.get('/integrity', wrap(async (req, res) => res.json(await integrityCheck())));

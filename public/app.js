@@ -377,16 +377,23 @@
           <label class="field">رقم الهاتف<input class="input" name="phone" required inputmode="tel" placeholder="07xxxxxxxxx" dir="ltr" autocomplete="tel"></label>
           ${isReg ? '<label class="field">المدينة<input class="input" name="city" autocomplete="address-level2"></label>' : ''}
           <label class="field">كلمة المرور<input class="input" name="password" type="password" required minlength="6" autocomplete="${isReg ? 'new-password' : 'current-password'}"></label>
-          <button class="btn">${isReg ? 'إنشاء الحساب' : 'دخول'}</button>
+          ${isReg && st.wa_otp ? '<label class="field" id="codeWrap" style="display:none">رمز التحقق المرسل على واتساب<input class="input" name="code" inputmode="numeric" maxlength="6" dir="ltr" autocomplete="one-time-code"></label>' : ''}
+          <button class="btn">${isReg ? (st.wa_otp ? 'إرسال رمز التحقق' : 'إنشاء الحساب') : 'دخول'}</button>
         </form>
       </div>
       <a href="${isReg ? '#/login' : '#/register'}" class="muted" style="text-align:center;padding:8px">${isReg ? 'لديك حساب؟ <b style="color:var(--ink)">سجّل الدخول</b>' : 'ليس لديك حساب؟ <b style="color:var(--ink)">أنشئ حساباً</b>'}</a>
     </div>`;
     setupGoogle();
+    let otpSent = false;
     $('#f').onsubmit = async (e) => {
       e.preventDefault(); const btn = $('button', e.target); btn.disabled = true;
       try {
         const data = Object.fromEntries(new FormData(e.target));
+        if (isReg && state.settings.wa_otp && !otpSent) {
+          await api('/auth/otp', { method: 'POST', body: { phone: data.phone } });
+          otpSent = true; $('#codeWrap').style.display = ''; $('[name=code]').required = true; $('[name=code]').focus();
+          btn.textContent = 'تأكيد وإنشاء الحساب'; btn.disabled = false; toast('أرسلنا رمز التحقق على واتساب'); return;
+        }
         const r = await api(isReg ? '/auth/register' : '/auth/login', { method: 'POST', body: data });
         state.token = r.token; state.user = r.user; localStorage.setItem('token', r.token);
         toast('أهلاً ' + r.user.name); location.hash = '#/';

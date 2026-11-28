@@ -169,6 +169,18 @@ CREATE TABLE IF NOT EXISTS installments (
   UNIQUE (order_id, n)
 );
 
+ALTER TABLE installments ADD COLUMN IF NOT EXISTS reminded_on DATE;
+
+CREATE TABLE IF NOT EXISTS wa_log (
+  id         BIGSERIAL PRIMARY KEY,
+  phone      TEXT,
+  event      TEXT,
+  message    TEXT,
+  ok         BOOLEAN NOT NULL,
+  error      TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
 CREATE TABLE IF NOT EXISTS audit_log (
   id        BIGSERIAL PRIMARY KEY,
   admin_id  INT REFERENCES users(id),
