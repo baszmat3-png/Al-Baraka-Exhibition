@@ -73,17 +73,21 @@ async function seedAdmin() {
   }
 }
 
-// إضافة قائمة المركبات الأولية مرة واحدة فقط (بعدها تُدار من لوحة التحكم)
+// إضافة دفعات المركبات الأولية — كل دفعة مرة واحدة فقط (بعدها تُدار من لوحة التحكم)
 async function seedCatalog() {
-  const done = await db.query("SELECT 1 FROM settings WHERE key = 'catalog_v1'");
-  if (done.rowCount) return;
-  const cars = require('./src/catalog');
-  for (const [i, c] of cars.entries()) {
-    await db.query(`INSERT INTO products (type,name,brand,year,mileage,trim,city,price,featured,badge,sort)
-      VALUES ('car',$1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`, [...c, i]);
+  const batches = [['catalog_v1', './src/catalog'], ['catalog_v2', './src/catalog2']];
+  for (const [flag, file] of batches) {
+    const done = await db.query('SELECT 1 FROM settings WHERE key = $1', [flag]);
+    if (done.rowCount) continue;
+    const cars = require(file);
+    const start = (await db.query('SELECT coalesce(max(sort), 0)::int AS m FROM products')).rows[0].m + 1;
+    for (const [i, c] of cars.entries()) {
+      await db.query(`INSERT INTO products (type,name,brand,year,mileage,trim,city,price,featured,badge,sort)
+        VALUES ('car',$1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`, [...c, start + i]);
+    }
+    await db.query("INSERT INTO settings (key, value) VALUES ($1, 'true')", [flag]);
+    console.log(`✅ ${flag}: تمت إضافة ${cars.length} مركبة`);
   }
-  await db.query("INSERT INTO settings (key, value) VALUES ('catalog_v1', 'true')");
-  console.log(`✅ تمت إضافة ${cars.length} مركبة`);
 }
 
 async function seedDemo() {
