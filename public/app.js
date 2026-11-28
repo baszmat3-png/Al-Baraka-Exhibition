@@ -553,8 +553,33 @@
         ${wa ? `<a class="kv" target="_blank" rel="noopener" href="https://wa.me/${esc(wa)}"><span>واتساب</span><span class="muted" dir="ltr">+${esc(wa)}</span></a>` : ''}
         ${s.support_phone ? `<a class="kv" href="tel:${esc(s.support_phone)}"><span>اتصل بنا</span><span class="muted" dir="ltr">${esc(s.support_phone)}</span></a>` : ''}
         <div class="kv"><span class="muted">الإصدار</span><b>1.0</b></div></div>` : ''}
+      ${kind !== 'about' ? `<div class="card pad col" style="gap:10px">
+        <span class="h2">حذف الحساب</span>
+        <span class="muted small">يحذف اسمك ورقمك وبريدك وصورتك وكل بياناتك الشخصية نهائياً، ويُعطّل الحساب. تُحفظ سجلات المعاملات المالية مجهولة الهوية للالتزامات القانونية فقط.</span>
+        ${state.token ? `<button class="btn" id="delAcc" style="background:#DC2626;color:#fff">حذف حسابي نهائياً</button>`
+          : `<a class="btn ghost" href="/delete-account" style="text-align:center">طلب حذف الحساب</a>`}
+        <a class="muted small" href="/privacy" target="_blank" rel="noopener" style="text-align:center">رابط سياسة الخصوصية · رابط حذف الحساب</a>
+      </div>` : ''}
     </div>`;
     $('#backBtn').onclick = () => (history.length > 1 ? history.back() : (location.hash = state.token ? '#/account' : '#/login'));
+    const del = $('#delAcc');
+    if (del) del.onclick = () => {
+      const needPw = !(state.user && state.user.has_password === false);
+      const box = document.createElement('div');
+      box.className = 'card pad col'; box.style.gap = '10px';
+      box.innerHTML = `<b style="color:#DC2626">تأكيد الحذف — لا يمكن التراجع</b>
+        ${needPw ? '<input class="input" id="dpw" type="password" placeholder="كلمة المرور (اتركها فارغة إن كنت تدخل عبر Google)">' : ''}
+        <input class="input" id="dcf" placeholder='اكتب "حذف" للتأكيد'>
+        <button class="btn" id="dgo" style="background:#DC2626;color:#fff">تأكيد الحذف</button>`;
+      del.replaceWith(box);
+      $('#dgo').onclick = async () => {
+        try {
+          await api('/me/delete', { method: 'POST', body: { password: ($('#dpw') || {}).value || '', confirm: $('#dcf').value } });
+          toast('تم حذف حسابك نهائياً');
+          logout(true); location.hash = '#/login';
+        } catch (err) { toast(err.message); }
+      };
+    };
   }
 
   function authForm(isReg) {

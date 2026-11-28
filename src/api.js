@@ -229,6 +229,41 @@ r.delete('/me/avatar', requireUser, wrap(async (req, res) => {
   res.json({ ok: true });
 }));
 
+/* ---------- حذف الحساب (مطلوب لسياسة Google Play) ----------
+   السجلات المالية (الحركات والطلبات والأقساط) لا تُحذف لأنها مطلوبة قانونياً ومحاسبياً،
+   لكن تُمسح كل البيانات الشخصية ويُعطّل الحساب نهائياً. */
+async function deleteAccount(u, password) {
+  if (u.is_review) { const e = new Error('هذا حساب مراجعة محمي ولا يمكن حذفه'); e.status = 400; throw e; }
+  if (u.role === 'admin') { const e = new Error('لا يمكن حذف حساب مدير من هنا'); e.status = 400; throw e; }
+  if (u.password_hash) {
+    const ok = password && await require('bcryptjs').compare(String(password), u.password_hash).catch(() => false);
+    if (!ok) { const e = new Error('كلمة المرور غير صحيحة'); e.status = 400; throw e; }
+  }
+  const open = await query("SELECT 1 FROM orders WHERE user_id = $1 AND status IN ('pending','active','paid') LIMIT 1", [u.id]);
+  if (open.rowCount) { const e = new Error('لديك طلب أو أقساط غير منتهية. يجب إكمالها أو إلغاؤها قبل حذف الحساب — تواصل مع الإدارة'); e.status = 400; throw e; }
+  if (Number(u.balance) > 0) { const e = new Error(`لديك رصيد ${u.balance}$ في المحفظة. تواصل مع الإدارة لاسترداده قبل حذف الحساب`); e.status = 400; throw e; }
+  const av = /^\/img\/(\d+)$/.exec(u.avatar || '');
+  await query(`UPDATE users SET name = 'حساب محذوف', phone = NULL, email = NULL, google_sub = NULL, password_hash = NULL,
+    avatar = NULL, city = NULL, national_id = NULL, blocked = TRUE, deleted_at = now(), token_version = token_version + 1 WHERE id = $1`, [u.id]);
+  if (av) await query('DELETE FROM images WHERE id = $1', [Number(av[1])]);
+}
+
+r.post('/me/delete', requireUser, authLimiter, wrap(async (req, res) => {
+  if (String((req.body || {}).confirm || '').trim() !== 'حذف') return res.status(400).json({ error: 'اكتب كلمة "حذف" للتأكيد' });
+  await deleteAccount(req.user, (req.body || {}).password);
+  res.json({ ok: true });
+}));
+
+// حذف الحساب من صفحة الويب العامة (برقم الهاتف وكلمة المرور)
+r.post('/account/delete', authLimiter, wrap(async (req, res) => {
+  const { phone, password, confirm } = req.body || {};
+  if (String(confirm || '').trim() !== 'حذف') return res.status(400).json({ error: 'اكتب كلمة "حذف" للتأكيد' });
+  const { rows } = await query('SELECT * FROM users WHERE phone = $1 AND deleted_at IS NULL', [normPhone(phone)]);
+  if (!rows[0] || !rows[0].password_hash) return res.status(400).json({ error: 'رقم الهاتف أو كلمة المرور غير صحيحة' });
+  await deleteAccount(rows[0], password);
+  res.json({ ok: true });
+}));
+
 r.post('/auth/logout-all', requireUser, wrap(async (req, res) => {
   await query('UPDATE users SET token_version = token_version + 1 WHERE id = $1', [req.user.id]);
   res.json({ ok: true });

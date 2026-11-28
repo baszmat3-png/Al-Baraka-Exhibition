@@ -48,6 +48,59 @@ app.use('/api', require('./src/api'));
 // no-cache: المتصفح يتحقق من النسخة في كل مرة (يمنع بقاء نسخة قديمة بعد التحديث)
 app.use(express.static(path.join(__dirname, 'public'), { extensions: ['html'], setHeaders: (res) => res.setHeader('Cache-Control', 'no-cache') }));
 const noCache = { headers: { 'Cache-Control': 'no-cache' } };
+// صفحات عامة بنص HTML مباشر (لروابط Google Play: سياسة الخصوصية وحذف الحساب)
+const escH = (v) => String(v == null ? '' : v).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const pageShell = (title, body) => `<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>${escH(title)}</title>
+<style>body{font-family:system-ui,-apple-system,"Segoe UI",Tahoma,sans-serif;background:#F3F4F6;color:#0B1220;margin:0;line-height:1.9}
+main{max-width:720px;margin:0 auto;padding:24px 18px 48px}h1{font-size:24px;margin:0 0 6px}h2{font-size:18px;margin:22px 0 6px}
+.card{background:#fff;border:1px solid #E5E7EB;border-radius:18px;padding:18px 20px;margin-top:14px}.muted{color:#64748B;font-size:14px}
+input{width:100%;box-sizing:border-box;height:48px;border:1px solid #CBD5E1;border-radius:12px;padding:0 14px;font-size:16px;margin:6px 0 12px}
+button{width:100%;height:50px;border:0;border-radius:14px;background:#DC2626;color:#fff;font-size:16px;font-weight:700;cursor:pointer}
+#msg{margin-top:12px;font-weight:600}.p{white-space:pre-line}</style></head><body><main>${body}</main></body></html>`;
+const getSettings = async () => Object.fromEntries((await db.query('SELECT key, value FROM settings')).rows.map((r) => [r.key, r.value]));
+const txt = (v) => { try { const j = JSON.parse(v); return typeof j === 'string' ? j : v; } catch (_) { return v; } };
+
+app.get('/privacy', async (req, res, next) => {
+  try {
+    const s = await getSettings();
+    const name = txt(s.app_name) || 'قسّطها';
+    res.set('Cache-Control', 'no-cache').type('html').send(pageShell(`سياسة الخصوصية — ${name}`, `
+      <h1>سياسة الخصوصية</h1><div class="muted">${escH(name)}</div>
+      <div class="card p">${escH(txt(s.privacy_text) || '')}</div>
+      <div class="card"><h2 style="margin-top:0">حذف الحساب والبيانات</h2>
+      <p>يمكنك حذف حسابك في أي وقت من داخل التطبيق: <b>حسابي ← شروط الاستخدام ← حذف الحساب</b>، أو من صفحة
+      <a href="/delete-account">حذف الحساب</a>.</p></div>`));
+  } catch (e) { next(e); }
+});
+
+app.get('/delete-account', async (req, res, next) => {
+  try {
+    const s = await getSettings();
+    const name = txt(s.app_name) || 'قسّطها';
+    const wa = String(txt(s.whatsapp) || '').replace(/\D/g, '');
+    res.set('Cache-Control', 'no-cache').type('html').send(pageShell(`حذف الحساب — ${name}`, `
+      <h1>طلب حذف الحساب</h1><div class="muted">تطبيق ${escH(name)}</div>
+      <div class="card">
+        <h2 style="margin-top:0">طريقة الحذف</h2>
+        <p>1) من داخل التطبيق: <b>حسابي ← شروط الاستخدام ← حذف الحساب</b>.<br>
+        2) أو من هذه الصفحة: أدخل رقم هاتفك وكلمة المرور واكتب «حذف».<br>
+        ${wa ? `3) إن كنت تسجّل الدخول عبر Google فقط: احذفه من داخل التطبيق، أو راسلنا عبر <a href="https://wa.me/${escH(wa)}">واتساب</a> من رقمك المسجّل.` : '3) إن كنت تسجّل الدخول عبر Google فقط: احذفه من داخل التطبيق.'}</p>
+        <h2>ما الذي يُحذف؟</h2>
+        <p>يُحذف فوراً: الاسم، رقم الهاتف، البريد الإلكتروني، ربط حساب Google، كلمة المرور، الصورة الشخصية، المدينة، رقم الهوية. ويُعطّل الحساب نهائياً.</p>
+        <h2>ما الذي يُحتفظ به؟</h2>
+        <p>سجلات المعاملات المالية (حركات المحفظة والطلبات والأقساط) تُحفظ مجهولة الهوية مدةً لا تتجاوز 5 سنوات للالتزامات القانونية والمحاسبية ومنع الاحتيال، ثم تُحذف.</p>
+        <p class="muted">لا يمكن حذف الحساب إذا كان عليه أقساط غير منتهية أو رصيد في المحفظة — تواصل مع الإدارة أولاً.</p>
+      </div>
+      <div class="card"><form id="f">
+        <label>رقم الهاتف</label><input name="phone" inputmode="tel" dir="ltr" required>
+        <label>كلمة المرور</label><input name="password" type="password" required>
+        <label>اكتب «حذف» للتأكيد</label><input name="confirm" required>
+        <button>حذف حسابي نهائياً</button><div id="msg"></div></form></div>
+      <script src="/delete-account.js"></script>`));
+  } catch (e) { next(e); }
+});
+
 app.get('/admin', (req, res) => res.sendFile(path.join(__dirname, 'public', 'admin.html'), noCache));
 app.get('*', (req, res) => res.sendFile(path.join(__dirname, 'public', 'index.html'), noCache));
 
