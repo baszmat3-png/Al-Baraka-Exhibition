@@ -167,7 +167,7 @@
   /* ---------- المنتجات ---------- */
   async function products() {
     const list = await api('/admin/products');
-    page.innerHTML = `<div class="toolbar"><button class="btn primary" id="add">+ إضافة منتج</button><button class="btn" id="autoImg">🖼️ صور تلقائية للمنتجات بلا صور</button><input id="pq" placeholder="بحث بالاسم"><select id="pt"><option value="">الكل</option><option value="car">سيارات</option><option value="phone">موبايلات</option><option value="pending">عروض المستخدمين بانتظار الموافقة (${list.filter((p) => p.approval === 'pending').length})</option><option value="users">كل عروض المستخدمين</option></select></div>
+    page.innerHTML = `<div class="toolbar"><button class="btn primary" id="add">+ إضافة منتج</button><button class="btn" id="autoImg">🖼️ صور تلقائية للمنتجات بلا صور</button><button class="btn" id="bulkPrice">٪ تعديل كل الأسعار</button><input id="pq" placeholder="بحث بالاسم"><select id="pt"><option value="">الكل</option><option value="car">سيارات</option><option value="phone">موبايلات</option><option value="pending">عروض المستخدمين بانتظار الموافقة (${list.filter((p) => p.approval === 'pending').length})</option><option value="users">كل عروض المستخدمين</option></select></div>
       <div class="tablewrap"><table><thead><tr><th></th><th>الاسم</th><th>النوع</th><th>السنة / الفئة</th><th>المدينة</th><th>السعر</th><th>مميز</th><th>أقساط</th><th>الحالة</th><th></th></tr></thead><tbody id="pb"></tbody></table></div>`;
     const paint = () => {
       const q = $('#pq').value.trim(); const t = $('#pt').value;
@@ -183,6 +183,15 @@
       page.querySelectorAll('[data-del]').forEach((b) => b.onclick = async () => { if (!confirm('حذف المنتج؟ (إذا عليه طلبات سيتم إخفاؤه فقط)')) return; await api('/admin/products/' + b.dataset.del, { method: 'DELETE' }); toast('تم'); products(); });
     };
     $('#pq').oninput = paint; $('#pt').onchange = paint; $('#add').onclick = () => productForm(null); paint();
+    $('#bulkPrice').onclick = async () => {
+      const v = prompt('نسبة التعديل على أسعار منتجات المعرض (مثال: 3 للزيادة 3%، أو -5 للتخفيض 5%).\nلا تشمل عروض المستخدمين، وتُطبّق على النوع المختار في القائمة إن وُجد.', '3');
+      if (v === null) return;
+      const pct = Number(String(v).replace('%', '').trim()); const t = $('#pt').value;
+      if (!pct) return toast('نسبة غير صالحة');
+      if (!confirm(`تأكيد: ${pct > 0 ? 'زيادة' : 'تخفيض'} ${Math.abs(pct)}% على أسعار ${t === 'car' ? 'السيارات' : t === 'phone' ? 'الموبايلات' : 'كل منتجات المعرض'}؟`)) return;
+      try { const r = await api('/admin/products/bulk-price', { method: 'POST', body: { percent: pct, type: t === 'car' || t === 'phone' ? t : '' } }); toast(`تم تعديل ${r.count} منتج`); products(); }
+      catch (e) { toast(e.message); }
+    };
     $('#autoImg').onclick = async (e) => {
       e.target.disabled = true; e.target.textContent = 'جارٍ جلب الصور… (قد يستغرق دقيقة)';
       try { const r = await api('/admin/products/auto-images', { method: 'POST', body: {} }); toast(`أُضيفت صور لـ ${r.updated} من ${r.total}`); products(); }

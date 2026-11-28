@@ -84,6 +84,20 @@ r.put('/products/:id', wrap(async (req, res) => {
   res.json(rows[0]);
 }));
 
+// تعديل جماعي لأسعار منتجات المعرض بنسبة مئوية (لا يمس عروض المستخدمين)
+r.post('/products/bulk-price', wrap(async (req, res) => {
+  const pct = Number((req.body || {}).percent);
+  const type = (req.body || {}).type;
+  if (!(pct >= -50 && pct <= 100) || pct === 0) throw bad('النسبة يجب أن تكون بين -50 و 100');
+  const params = [1 + pct / 100];
+  let where = 'owner_id IS NULL';
+  if (type === 'car' || type === 'phone') { params.push(type); where += ' AND type = $2'; }
+  const { rowCount } = await query(`UPDATE products SET price = round(price * $1), old_price = CASE WHEN old_price IS NULL THEN NULL ELSE round(old_price * $1) END,
+    updated_at = now() WHERE ${where}`, params);
+  await audit(req, 'products.bulk_price', { percent: pct, type: type || 'all', count: rowCount });
+  res.json({ ok: true, count: rowCount });
+}));
+
 // عروض المستخدمين: موافقة / رفض
 async function waSend(phone, msg) {
   const w = require('./whatsapp'); const cfg = await w.waConfig();

@@ -274,6 +274,16 @@ const PORT = process.env.PORT || 3000;
       await db.query(`UPDATE products SET images = replace(images::text, '/960px-', '/500px-')::jsonb WHERE image_credit IS NOT NULL AND images::text LIKE '%/960px-%'`);
       // تنظيف روابط ويكيميديا من ?utm_… (كانت تجعل المسار غير صحيح)
       await db.query(`UPDATE products SET images = regexp_replace(images::text, '\\?utm_[^/"]*', '', 'g')::jsonb WHERE images::text LIKE '%?utm_%'`);
+      // زيادة 3% على أسعار منتجات المعرض (طلب صاحب التطبيق) — مرة واحدة فقط
+      try {
+        await db.tx(async (c) => {
+          const ins = await c.query("INSERT INTO settings (key, value) VALUES ('price_up_3_v1', 'true') ON CONFLICT DO NOTHING");
+          if (!ins.rowCount) return;
+          const up = await c.query(`UPDATE products SET price = round(price * 1.03), old_price = CASE WHEN old_price IS NULL THEN NULL ELSE round(old_price * 1.03) END,
+            updated_at = now() WHERE owner_id IS NULL`);
+          console.log(`💲 زيادة 3% على ${up.rowCount} منتج`); hot.clear();
+        });
+      } catch (e) { console.error('زيادة الأسعار:', e.message); }
       // مواصفات تلقائية للسيارات والهواتف التي بلا مواصفات (تُكمَل عند كل تشغيل، لا تمس ما عدّلته الإدارة)
       try {
         const { carSpecs, DEMO_PHONES } = require('./src/carspecs');
