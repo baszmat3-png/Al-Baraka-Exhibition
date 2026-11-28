@@ -84,23 +84,65 @@ async function imageForTitle(title) {
   return { url: thumb(src), credit: `https://commons.wikimedia.org/wiki/File:${encodeURIComponent(file)}`, article: page || null };
 }
 
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+async function getJsonRetry(url, tries = 4) {
+  for (let i = 0; i < tries; i++) {
+    const res = await fetch(url, { headers: { 'User-Agent': UA, Accept: 'application/json' }, signal: AbortSignal.timeout(20000) }).catch(() => null);
+    if (res && res.ok) return res.json().catch(() => null);
+    await sleep(1500 * (i + 1)); // تراجع تدريجي عند 429 أو انقطاع
+  }
+  return null;
+}
+
+/** صور عدة مقالات بطلب واحد (حتى 40 عنواناً) */
+async function batchImages(titles) {
+  const out = new Map();
+  for (let i = 0; i < titles.length; i += 40) {
+    const chunk = titles.slice(i, i + 40);
+    const j = await getJsonRetry('https://en.wikipedia.org/w/api.php?action=query&format=json&redirects=1&prop=pageimages&piprop=original&titles='
+      + encodeURIComponent(chunk.join('|')));
+    if (!j || !j.query) continue;
+    const alias = new Map();
+    for (const n of j.query.normalized || []) alias.set(n.to, n.from);
+    for (const r of j.query.redirects || []) alias.set(r.to, alias.get(r.from) || r.from);
+    for (const pg of Object.values(j.query.pages || {})) {
+      if (!pg.original || !pg.original.source) continue;
+      const orig = alias.get(pg.title) || pg.title;
+      out.set(orig, pg.original.source);
+      out.set(pg.title, pg.original.source);
+    }
+    await sleep(800);
+  }
+  return out;
+}
+
+function toImg(src) {
+  if (!src || !/^https:\/\/upload\.wikimedia\.org\//.test(src)) return null;
+  const file = decodeURIComponent(src.split('/').pop());
+  return { url: thumb(src), credit: `https://commons.wikimedia.org/wiki/File:${encodeURIComponent(file)}` };
+}
+
 /** يضيف صورة لكل منتج بلا صور. يعيد عدد المحدّث */
 async function fillMissingImages({ onlyEmpty = true } = {}) {
   const { rows } = await query(`SELECT id, name, brand, images FROM products ${onlyEmpty ? "WHERE images = '[]'::jsonb" : ''} ORDER BY id`);
-  const cache = new Map();
-  let updated = 0, missed = [];
-  for (const p of rows) {
-    const t = titleFor(p);
-    if (!t) { missed.push(p.name); continue; }
-    let img = cache.get(t);
-    if (img === undefined) {
-      try { img = await imageForTitle(t); } catch (_) { img = null; }
-      cache.set(t, img);
-      await new Promise((r) => setTimeout(r, 250)); // احترام حدود ويكيبيديا
+  const titleOf = new Map(rows.map((p) => [p.id, titleFor(p)]));
+  const titles = [...new Set([...titleOf.values()].filter(Boolean))];
+  const found = await batchImages(titles);
+  const imgs = new Map();
+  for (const t of titles) {
+    let img = toImg(found.get(t));
+    if (!img) { // بحث احتياطي لكل موديل غير موجود
+      try { const r = await imageForTitle(t); img = r ? { url: r.url, credit: r.credit } : null; } catch (_) { img = null; }
+      await sleep(1200);
     }
+    imgs.set(t, img);
+  }
+  let updated = 0; const missed = [];
+  for (const p of rows) {
+    const img = imgs.get(titleOf.get(p.id));
     if (!img) { missed.push(p.name); continue; }
-    await query(`UPDATE products SET images = $1, image_credit = $2, updated_at = now() WHERE id = $3`,
-      [JSON.stringify([img.url]), img.credit, p.id]);
+    await query('UPDATE products SET images = $1, image_credit = $2, updated_at = now() WHERE id = $3', [JSON.stringify([img.url]), img.credit, p.id]);
     updated++;
   }
   return { updated, total: rows.length, missed: [...new Set(missed)] };
