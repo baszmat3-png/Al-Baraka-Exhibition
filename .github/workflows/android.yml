@@ -50,6 +50,7 @@ jobs:
           if [ -n "$APP_URL" ]; then ARGS="$ARGS -PappUrl=$APP_URL"; fi
           if [ -n "$GOOGLE_WEB_CLIENT_ID" ]; then ARGS="$ARGS -PgoogleWebClientId=$GOOGLE_WEB_CLIENT_ID"; fi
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0" > /dev/null || true
           gradle $ARGS assembleCustomerRelease bundleCustomerRelease assembleAdminRelease --no-daemon --stacktrace
           mkdir -p ../dist
           cp app/build/outputs/apk/customer/release/app-customer-release.apk ../dist/qassitha-1.0.$VC.apk

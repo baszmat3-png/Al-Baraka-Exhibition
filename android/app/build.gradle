@@ -10,12 +10,12 @@ def googleWebClientId = (project.findProperty('googleWebClientId') ?: '').toStri
 
 android {
     namespace 'com.qassitha.app'
-    compileSdk 35
+    compileSdk 36
 
     defaultConfig {
         applicationId 'com.qassitha.app'
         minSdk 26
-        targetSdk 35
+        targetSdk 36
         versionCode vCode
         versionName vName
         buildConfigField 'String', 'APP_URL', "\"${appUrl}\""
