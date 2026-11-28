@@ -1,6 +1,17 @@
 'use strict';
 (() => {
   const $ = (s, el = document) => el.querySelector(s);
+
+  // أي صورة تالفة: نجرب الأصل من ويكيميديا ثم الصورة الموحدة (يعمل لكل الصور بدون onerror لأن CSP يمنعه)
+  document.addEventListener('error', (e) => {
+    const im = e.target;
+    if (!im || im.tagName !== 'IMG' || im.dataset.fb === '2') return;
+    const src = im.getAttribute('src') || '';
+    const m = src.match(/^(https:\/\/upload\.wikimedia\.org\/wikipedia\/\w+)\/thumb\/(\w\/\w\w\/[^/]+)\/[^/]+$/);
+    if (m && !im.dataset.fb) { im.dataset.fb = '1'; im.src = m[1] + '/' + m[2]; return; }
+    im.dataset.fb = '2';
+    im.src = /phone|موبايل|آيفون|سامسونج|شاومي/i.test(im.alt || '') ? '/placeholder-phone.svg' : '/placeholder-car.svg';
+  }, true);
   const page = $('#page');
   let token = localStorage.getItem('admin_token');
   let settings = {};
@@ -161,7 +172,7 @@
     const paint = () => {
       const q = $('#pq').value.trim(); const t = $('#pt').value;
       $('#pb').innerHTML = list.filter((p) => (!q || p.name.includes(q)) && (!t || p.type === t)).map((p) => `<tr>
-        <td><img class="thumb" src="${esc(safeUrl(p.images[0]) || `/placeholder-${p.type === 'phone' ? 'phone' : 'car'}.svg`)}" alt=""${safeUrl(p.images[0]) ? '' : ' title="لا توجد صورة — تُعرض الصورة الموحدة"'}></td>
+        <td><img class="thumb" src="${esc(safeUrl(p.images[0]) || `/placeholder-${p.type === 'phone' ? 'phone' : 'car'}.svg`)}" alt="${p.type === 'phone' ? 'phone' : 'car'}"${safeUrl(p.images[0]) ? '' : ' title="لا توجد صورة — تُعرض الصورة الموحدة"'}></td>
         <td><b>${esc(p.name)}</b>${p.badge ? ` <span class="tag t-amber">${esc(p.badge)}</span>` : ''}</td><td>${p.type === 'car' ? 'سيارة' : 'موبايل'}</td>
         <td>${esc([p.year, p.trim].filter(Boolean).join(' · '))}</td><td>${esc(p.city || '')}</td><td>${money(p.price)}</td><td>${p.featured ? '⭐' : ''}</td><td>${p.installment_allowed ? '✓' : '—'}</td>
         <td>${p.status === 'active' ? '<span class="tag t-green">معروض</span>' : p.status === 'sold' ? '<span class="tag t-blue">مباع</span>' : '<span class="tag t-gray">مخفي</span>'}</td>

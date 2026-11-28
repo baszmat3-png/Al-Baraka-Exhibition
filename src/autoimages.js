@@ -52,7 +52,7 @@ function titleFor(p) {
 }
 
 // رابط مصغّر بعرض 960px بدل الصورة الأصلية الضخمة
-function thumb(url, width = 960) {
+function thumb(url, width = 500) {
   const m = String(url).match(/^https:\/\/upload\.wikimedia\.org\/wikipedia\/(commons|en)\/(\w)\/(\w\w)\/([^/]+)$/);
   if (!m || /\.svg$/i.test(m[4])) return url;
   return `https://upload.wikimedia.org/wikipedia/${m[1]}/thumb/${m[2]}/${m[3]}/${m[4]}/${width}px-${m[4]}`;

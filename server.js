@@ -139,6 +139,8 @@ const PORT = process.env.PORT || 3000;
   // صور توضيحية من ويكيميديا كومنز للمنتجات بلا صور — مرة واحدة عند أول تشغيل
   setTimeout(async () => {
     try {
+      // مصغّرات أصغر (500px) لتفادي فشل التوليد عندما تكون الصورة الأصلية أصغر من 960px
+      await db.query(`UPDATE products SET images = replace(images::text, '/960px-', '/500px-')::jsonb WHERE image_credit IS NOT NULL AND images::text LIKE '%/960px-%'`);
       const done = await db.query("SELECT 1 FROM settings WHERE key = 'images_wiki_v2'");
       if (done.rowCount) return;
       const r = await require('./src/autoimages').fillMissingImages();

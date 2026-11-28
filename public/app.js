@@ -1,6 +1,17 @@
 'use strict';
 (() => {
   const $ = (s, el = document) => el.querySelector(s);
+
+  // أي صورة تالفة: نجرب الأصل من ويكيميديا ثم الصورة الموحدة (يعمل لكل الصور بدون onerror لأن CSP يمنعه)
+  document.addEventListener('error', (e) => {
+    const im = e.target;
+    if (!im || im.tagName !== 'IMG' || im.dataset.fb === '2') return;
+    const src = im.getAttribute('src') || '';
+    const m = src.match(/^(https:\/\/upload\.wikimedia\.org\/wikipedia\/\w+)\/thumb\/(\w\/\w\w\/[^/]+)\/[^/]+$/);
+    if (m && !im.dataset.fb) { im.dataset.fb = '1'; im.src = m[1] + '/' + m[2]; return; }
+    im.dataset.fb = '2';
+    im.src = /phone|موبايل|آيفون|سامسونج|شاومي/i.test(im.alt || '') ? '/placeholder-phone.svg' : '/placeholder-car.svg';
+  }, true);
   const view = $('#view');
   const state = { settings: {}, banners: [], token: localStorage.getItem('token') || null, user: null, tab: 'car', q: '' };
 
@@ -24,7 +35,7 @@
   };
   // صورة موحدة للمنتجات بلا صور — تختفي تلقائياً عند رفع صورة للمنتج
   const placeholder = (type) => `/placeholder-${type === 'phone' ? 'phone' : 'car'}.svg`;
-  const img = (src, alt, type) => `<img src="${esc(safeUrl(src) || placeholder(type))}" alt="${esc(alt)}" loading="lazy">`;
+  const img = (src, alt, type) => `<img src="${esc(safeUrl(src) || placeholder(type))}" alt="${esc(alt)}${type === 'phone' ? ' · phone' : ''}" loading="lazy">`;
 
   async function api(path, opts = {}) {
     const headers = { 'Content-Type': 'application/json' };
