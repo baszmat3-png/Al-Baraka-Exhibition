@@ -112,7 +112,9 @@ r.post('/products/:id/reject', wrap(async (req, res) => {
 r.post('/products/auto-images', wrap(async (req, res) => {
   const out = await require('./autoimages').fillMissingImages({ onlyEmpty: true });
   // تحديث صور الهواتف في الخلفية (يستغرق دقيقتين تقريباً)
-  require('./autoimages').refreshPhoneImages().then((r) => console.log('📱 صور الهواتف:', r.updated, '/', r.total)).catch(() => {});
+  require('./autoimages').refreshPhoneImages()
+    .then((r) => { console.log('📱 صور الهواتف:', r.updated, '/', r.total); return require('./autoimages').diversifyImages(); })
+    .then((r) => console.log('🖼️ صور فريدة:', r)).catch(() => {});
   await audit(req, 'products.auto_images', { updated: out.updated, total: out.total });
   res.json(out);
 }));

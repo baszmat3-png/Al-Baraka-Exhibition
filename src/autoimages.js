@@ -232,4 +232,86 @@ async function refreshPhoneImages() {
   return { updated, cleared, total: rows.length, missed };
 }
 
-module.exports = { fillMissingImages, titleFor, refreshPhoneImages, scoreFile, modelTokens };
+// ===== صورة مختلفة لكل منتج: لا تتكرر نفس الصورة على منتجين =====
+const SEARCH_AR = {
+  'كيا اوبتيما': 'Kia Optima', 'كيا سيراتو': 'Kia Cerato', 'هيونداي أفانتي': 'Hyundai Avante', 'جيب جراند شيروكي إل': 'Jeep Grand Cherokee L',
+  'لاند روفر رانج روفر فوج': 'Range Rover', 'رام 1500': 'Ram 1500', 'فورد إف-150': 'Ford F-150', 'دودج تشارجر': 'Dodge Charger',
+  'بي ام دبليو الفئة 2': 'BMW 2 Series Gran Coupe', 'جيتور T2': 'Jetour T2', 'بايك X25': 'BAIC X25', 'دونج فينج T5 EVO': 'Forthing T5'
+};
+const CAR_BAD = /\b(prado|concept|toy|toys|model|scale|lego|diecast|crash\w*|wreck\w*|accident|burn\w*|rust\w*|abandoned|interior|dashboard|engine|steering|seats?|trunk|boot|badge|emblem|logo|wheels?|rims?|headlights?|taillights?|lamp|grille|cockpit|gauges?|instruments?|console|keys?|rac(e|ing)|rally|nascar|drift|limo\w*|stretch\w*|hearse|ambulance|police|taxi|parts?|detail|close|closeup|sign|poster|brochure|advert\w*|showroom|production|factory|assembly|plant|map|chart|logo)\b/;
+const searchQuery = (p) => {
+  const n = String(p.name || '').trim();
+  const hit = Object.keys(SEARCH_AR).sort((x, y) => y.length - x.length).find((ar) => n.startsWith(ar));
+  return hit ? SEARCH_AR[hit] : (PHONE_WIKI.get(n.toLowerCase()) ? n : titleFor(p));
+};
+function carMatch(fileTitle, query) {
+  const t = ' ' + norm(fileTitle) + ' ';
+  if (BAD.test(t) || CAR_BAD.test(t)) return false;
+  const q = norm(query.replace(/\(.*?\)/g, '')).split(' ').filter(Boolean);
+  for (let i = 0; i < q.length; i++) {
+    const k = q[i]; const next = q[i + 1];
+    if (['class', 'series', 'gran', 'coupe'].includes(k)) continue;
+    if (i === 1 && q[0] === 'mercedes' && k === 'benz') continue;
+    if (next === 'class' && /^[a-z]$/.test(k)) { if (!new RegExp(` ${k} (class|\\d{3}) `).test(t)) return false; continue; }
+    if (next === 'series' && /^\d$/.test(k)) { if (!new RegExp(` (${k} series|${k}\\d\\d) `).test(t)) return false; continue; }
+    if (!t.includes(' ' + k + ' ')) return false;
+  }
+  const last = q.filter((k) => !['class', 'series', 'gran', 'coupe'].includes(k)).pop();
+  const m = t.match(new RegExp(' ' + last + ' (\\d{1,2}) ')); // Land Cruiser 70 ≠ Land Cruiser
+  if (m) return false;
+  if (!/\bl\b/.test(norm(query)) && / grand cherokee l /.test(t)) return false;
+  return true;
+}
+const fileKey = (u) => { const m = String(u || '').replace(/\?utm_[^/]*/g, '').match(/\/thumb\/\w\/\w\w\/([^/]+)\//); return m ? decodeURIComponent(m[1]).toLowerCase() : String(u || ''); };
+
+async function commonsCandidates(query, extra) {
+  const q = (extra ? `${query} ${extra}` : query) + ' filemime:image/jpeg';
+  const j = await getJsonRetry('https://commons.wikimedia.org/w/api.php?action=query&format=json&generator=search&gsrnamespace=6&gsrlimit=50'
+    + '&prop=imageinfo&iiprop=url|size|mime&iiurlwidth=500&gsrsearch=' + encodeURIComponent(q));
+  await sleep(900);
+  const pages = (j && j.query && Object.values(j.query.pages || {})) || [];
+  return pages.map((p) => {
+    const ii = (p.imageinfo || [])[0];
+    if (!ii || !/jpe?g/i.test(ii.mime || '') || (ii.width || 0) < 600 || (ii.width || 0) < (ii.height || 0)) return null; // صور أفقية فقط
+    return { title: p.title, idx: p.index || 0, url: String(ii.thumburl || ii.url).replace(/\?utm_[^/]*/g, ''), credit: ii.descriptionurl };
+  }).filter(Boolean);
+}
+
+/** يجعل صورة كل منتج فريدة: المنتجات التي تتشارك نفس الصورة تأخذ صوراً أخرى للموديل نفسه (الأقرب لسنة الصنع) */
+async function diversifyImages() {
+  const { rows } = await query("SELECT id, type, name, brand, year, images, image_credit FROM products WHERE images <> '[]'::jsonb ORDER BY id");
+  const used = new Set(rows.map((p) => fileKey(p.images[0])));
+  const groups = new Map();
+  for (const p of rows) { const k = fileKey(p.images[0]); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(p); }
+  let changed = 0, cleared = 0;
+  for (const list of groups.values()) {
+    if (list.length < 2) continue;
+    const rest = list.slice(1).filter((p) => p.image_credit || /upload\.wikimedia\.org/.test(p.images[0] || '')); // لا نمس صور الإدارة المرفوعة
+    if (!rest.length) continue;
+    const qy = searchQuery(list[0]);
+    const pool = new Map();
+    const addAll = (arr) => arr.forEach((c) => { const k = fileKey(c.url); if (!pool.has(k)) pool.set(k, c); });
+    try { addAll(await commonsCandidates(qy)); } catch (_) { /* تجاهل */ }
+    for (const y of [...new Set(rest.map((p) => p.year).filter(Boolean))]) { try { addAll(await commonsCandidates(qy, y)); } catch (_) { /* تجاهل */ } }
+    const isPhone = list[0].type === 'phone';
+    const cands = [...pool.values()].filter((c) => (isPhone ? scoreFile(c.title, modelTokens(qy)) >= 0 : carMatch(c.title, qy)));
+    for (const p of rest) {
+      const y = Number(p.year) || 0;
+      const best = cands.filter((c) => !used.has(fileKey(c.url)))
+        .map((c) => { const yrs = (c.title.match(/\b(19|20)\d{2}\b/g) || []).map(Number); const near = yrs.length ? Math.min(...yrs.map((v) => Math.abs(v - y))) : 6;
+          return { c, s: (y ? Math.max(0, 6 - near) * 2 : 0) - c.idx / 10 }; })
+        .sort((a, b) => b.s - a.s)[0];
+      if (best) {
+        used.add(fileKey(best.c.url));
+        await query('UPDATE products SET images = $1, image_credit = $2, updated_at = now() WHERE id = $3', [JSON.stringify([best.c.url]), best.c.credit, p.id]);
+        changed++;
+      } else {
+        await query("UPDATE products SET images = '[]'::jsonb, image_credit = NULL, updated_at = now() WHERE id = $1", [p.id]);
+        cleared++;
+      }
+    }
+  }
+  return { changed, cleared };
+}
+
+module.exports = { fillMissingImages, titleFor, refreshPhoneImages, scoreFile, modelTokens, diversifyImages, carMatch };

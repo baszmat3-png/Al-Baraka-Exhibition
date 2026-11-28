@@ -293,6 +293,12 @@ const PORT = process.env.PORT || 3000;
         await db.query("INSERT INTO settings (key, value) VALUES ('phones_commons_v1', 'true') ON CONFLICT DO NOTHING");
         console.log(`📱 صور الهواتف: ${pr.updated}/${pr.total} (أُزيلت ${pr.cleared} خاطئة)`, pr.missed.length ? 'بدون صورة: ' + pr.missed.join('، ') : '');
       }
+      // صورة مختلفة لكل منتج (لا تكرار) — مرة واحدة
+      if (!(await db.query("SELECT 1 FROM settings WHERE key = 'images_unique_v1'")).rowCount) {
+        const ur = await require('./src/autoimages').diversifyImages();
+        await db.query("INSERT INTO settings (key, value) VALUES ('images_unique_v1', 'true') ON CONFLICT DO NOTHING");
+        console.log(`🖼️ صور فريدة: استُبدلت ${ur.changed}، وبدون بديل ${ur.cleared}`);
+      }
       const done = await db.query("SELECT 1 FROM settings WHERE key = 'images_wiki_v3'");
       if (done.rowCount) return;
       const r = await require('./src/autoimages').fillMissingImages();
