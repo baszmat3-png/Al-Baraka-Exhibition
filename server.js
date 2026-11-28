@@ -45,7 +45,8 @@ app.get('/img/:id', async (req, res, next) => {
 app.use('/api/admin', require('./src/admin'));
 app.use('/api', require('./src/api'));
 
-app.use(express.static(path.join(__dirname, 'public'), { maxAge: '1h', extensions: ['html'] }));
+// no-cache: المتصفح يتحقق من النسخة في كل مرة (يمنع بقاء نسخة قديمة بعد التحديث)
+app.use(express.static(path.join(__dirname, 'public'), { extensions: ['html'], setHeaders: (res) => res.setHeader('Cache-Control', 'no-cache') }));
 app.get('/admin', (req, res) => res.sendFile(path.join(__dirname, 'public', 'admin.html')));
 app.get('*', (req, res) => res.sendFile(path.join(__dirname, 'public', 'index.html')));
 
