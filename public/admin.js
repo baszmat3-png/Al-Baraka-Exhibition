@@ -407,8 +407,11 @@
         <label>رمز العملة<input name="currency_symbol" value="${esc(s.currency_symbol)}"></label>
       </div></div>
       <div class="card"><b>سياسة الأقساط</b><div class="form" style="margin-top:12px">
-        <label>نسبة المرابحة السنوية %<input type="number" step="0.1" name="yearly_rate" value="${esc(s.yearly_rate)}"></label>
-        <label>بدون فوائد حتى (شهر)<input type="number" name="zero_interest_months" value="${esc(s.zero_interest_months)}"></label>
+        <label>فائدة الشريحة الأولى % لكل شهر<input type="number" step="0.1" min="0" name="tier1_percent" value="${esc(s.tier1_percent ?? 5)}"></label>
+        <label>عدد أشهر الشريحة الأولى<input type="number" min="0" name="tier1_months" value="${esc(s.tier1_months ?? 5)}"></label>
+        <label>فائدة كل شهر بعدها %<input type="number" step="0.1" min="0" name="tier2_percent" value="${esc(s.tier2_percent ?? 3)}"></label>
+        <label>بدون فوائد حتى (شهر) — 0 للإلغاء<input type="number" min="0" name="zero_interest_months" value="${esc(s.zero_interest_months)}"></label>
+        <div class="full card" id="tierPreview" style="background:#F8FAFC"></div>
         <label>خيارات الدفعة الأولى % (مفصولة بفاصلة)<input name="down_options" value="${esc((s.down_options || []).join(','))}" dir="ltr"></label>
         <label>خيارات المدة بالأشهر<input name="month_options" value="${esc((s.month_options || []).join(','))}" dir="ltr"></label>
         <label>أقل دفعة أولى %<input type="number" name="min_down_percent" value="${esc(s.min_down_percent)}"></label>
@@ -432,7 +435,13 @@
       $('#pv').innerHTML = `<div class="pbar" style="background:${esc(f.primary_color)}"><b>${esc(f.app_name)}</b><span class="pbtn" style="background:${esc(f.accent_color)};color:${esc(f.primary_color)}">اطلب بالأقساط</span></div>
         <div style="padding:10px 14px;background:#F3F4F6;font-size:13px"><b style="color:${esc(f.accent_color)}">●</b> ${esc(f.announcement)}</div>`;
     };
-    $('#sf').oninput = pv; pv();
+    const tierPv = () => {
+      const f = formData($('#sf')); const opts = String(f.month_options || '').split(',').map(Number).filter((x) => x > 0);
+      const pct = (m) => (m <= Number(f.zero_interest_months || 0) ? 0 : Math.min(m, Number(f.tier1_months)) * Number(f.tier1_percent) + Math.max(0, m - Number(f.tier1_months)) * Number(f.tier2_percent));
+      $('#tierPreview').innerHTML = '<b>معاينة الفائدة الكلية على المبلغ المموَّل:</b><div class="toolbar" style="margin-top:8px">' +
+        opts.map((m) => `<span class="tag t-blue">${m} شهر ← ${Math.round(pct(m) * 100) / 100}%</span>`).join('') + '</div>';
+    };
+    $('#sf').oninput = () => { pv(); tierPv(); }; pv(); tierPv();
     $('#sf').onsubmit = async (e) => {
       e.preventDefault();
       try { settings = await api('/admin/settings', { method: 'PUT', body: formData(e.target) }); toast('تم حفظ الإعدادات — تظهر في التطبيق فوراً'); start(); }

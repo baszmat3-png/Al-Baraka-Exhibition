@@ -31,6 +31,20 @@ async function evaluateDiscount(db, { code, userId, product, lock = false }) {
   return { amount: fromCents(amount), row: d };
 }
 
+/**
+ * نسبة الفائدة الكلية حسب المدة:
+ * أول tier1_months شهر × tier1_percent  +  باقي الأشهر × tier2_percent
+ * (افتراضياً 5% شهرياً لأول 5 أشهر = 25%، ثم 3% لكل شهر بعدها). بدون فوائد حتى zero_interest_months إن ضُبط.
+ */
+function markupPercent(settings, months) {
+  months = Number(months) || 0;
+  if (months <= Number(settings.zero_interest_months || 0)) return 0;
+  const t1m = Math.max(0, Number(settings.tier1_months ?? 5));
+  const t1p = Math.max(0, Number(settings.tier1_percent ?? 5));
+  const t2p = Math.max(0, Number(settings.tier2_percent ?? 3));
+  return Math.round((Math.min(months, t1m) * t1p + Math.max(0, months - t1m) * t2p) * 100) / 100;
+}
+
 /** حساب خطة الأقساط بالكامل من إعدادات الإدارة */
 function computePlan(settings, { price, discount = 0, plan, downPercent, months }) {
   const priceC = toCents(price);
@@ -48,8 +62,9 @@ function computePlan(settings, { price, discount = 0, plan, downPercent, months 
 
   const downC = Math.round(net * downPercent / 100);
   const financed = net - downC;
-  const rate = months <= Number(settings.zero_interest_months || 0) ? 0 : Number(settings.yearly_rate || 0) / 100;
-  const financedTotal = Math.round(financed * (1 + rate * months / 12));
+  const markupPct = markupPercent(settings, months); // مثال: 12 شهر = 5×5 + 7×3 = 46%
+  const rate = markupPct / 100;
+  const financedTotal = Math.round(financed * (1 + rate));
   const monthlyC = Math.floor(financedTotal / months);
   const schedule = [];
   for (let i = 1; i <= months; i++) {
@@ -58,9 +73,9 @@ function computePlan(settings, { price, discount = 0, plan, downPercent, months 
   }
   return {
     plan, price: fromCents(priceC), discount: fromCents(discC), down: fromCents(downC), downPercent, months,
-    rate: rate * 100, monthly: fromCents(monthlyC), financed: fromCents(financedTotal),
+    rate: markupPct, monthly: fromCents(monthlyC), financed: fromCents(financedTotal),
     total: fromCents(downC + financedTotal), schedule
   };
 }
 
-module.exports = { evaluateDiscount, computePlan, PricingError };
+module.exports = { evaluateDiscount, computePlan, markupPercent, PricingError };

@@ -323,7 +323,7 @@ r.put('/settings', wrap(async (req, res) => {
       v = (Array.isArray(v) ? v : String(v).split(',')).map(Number).filter((x) => x > 0 && x <= 120);
       if (!v.length) throw bad('قائمة الخيارات فارغة');
     }
-    if (['yearly_rate', 'zero_interest_months', 'min_down_percent', 'max_topup'].includes(k)) {
+    if (['yearly_rate', 'zero_interest_months', 'min_down_percent', 'max_topup', 'tier1_percent', 'tier1_months', 'tier2_percent'].includes(k)) {
       v = Number(v); if (!(v >= 0)) throw bad(`قيمة ${k} غير صالحة`);
     }
     if (['primary_color', 'accent_color'].includes(k) && !/^#[0-9a-f]{6}$/i.test(v)) throw bad('اللون بصيغة #RRGGBB');

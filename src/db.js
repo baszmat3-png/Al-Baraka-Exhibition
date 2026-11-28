@@ -230,9 +230,13 @@ const DEFAULT_SETTINGS = {
   currency_symbol: '$',
   whatsapp: '',
   support_phone: '',
-  announcement: 'قسّط بدون فوائد حتى 12 شهراً — موافقة خلال 24 ساعة',
+  announcement: 'قسّط سيارتك أو موبايلك بسهولة — موافقة خلال 24 ساعة',
   yearly_rate: 5,
-  zero_interest_months: 12,
+  zero_interest_months: 0,
+  // الفائدة بالشرائح: نسبة شهرية لأول N أشهر، ثم نسبة شهرية أخرى لما بعدها (على المبلغ المموَّل)
+  tier1_percent: 5,
+  tier1_months: 5,
+  tier2_percent: 3,
   down_options: [10, 20, 30, 40],
   month_options: [12, 24, 36, 48],
   min_down_percent: 10,
@@ -248,6 +252,14 @@ const DEFAULT_SETTINGS = {
 
 async function init() {
   await query(SCHEMA);
+  // ترقية: إلغاء "بدون فوائد حتى 12 شهراً" القديم لأن الفائدة صارت بالشرائح
+  const mig = await query("SELECT 1 FROM settings WHERE key = 'tiers_migrated'");
+  if (!mig.rowCount) {
+    await query(`UPDATE settings SET value = '0' WHERE key = 'zero_interest_months'`);
+    await query(`UPDATE settings SET value = $1 WHERE key = 'announcement' AND value::text LIKE '%بدون فوائد%'`,
+      [JSON.stringify('قسّط سيارتك أو موبايلك بسهولة — موافقة خلال 24 ساعة')]);
+    await query(`INSERT INTO settings (key, value) VALUES ('tiers_migrated', 'true') ON CONFLICT DO NOTHING`);
+  }
   for (const [k, v] of Object.entries(DEFAULT_SETTINGS)) {
     await query('INSERT INTO settings(key, value) VALUES ($1, $2) ON CONFLICT (key) DO NOTHING', [k, JSON.stringify(v)]);
   }

@@ -61,8 +61,9 @@
     const s = state.settings;
     const months = Math.max(...(s.month_options || [24]).map(Number).filter((m) => m <= 24), (s.month_options || [24])[0]);
     const down = Number((s.down_options || [20])[1] || (s.down_options || [20])[0]) / 100;
-    const rate = months <= Number(s.zero_interest_months || 0) ? 0 : Number(s.yearly_rate || 0) / 100;
-    return { value: price * (1 - down) * (1 + rate * months / 12) / months, months, down: down * 100 };
+    const t1m = Number(s.tier1_months ?? 5), pct = months <= Number(s.zero_interest_months || 0) ? 0
+      : Math.min(months, t1m) * Number(s.tier1_percent ?? 5) + Math.max(0, months - t1m) * Number(s.tier2_percent ?? 3);
+    return { value: price * (1 - down) * (1 + pct / 100) / months, months, down: down * 100 };
   }
 
   /* ---------- الراوتر ---------- */
@@ -234,7 +235,7 @@
         $('#sum').innerHTML = st.plan === 'installment'
           ? `<div class="col" style="gap:2px"><span class="muted small">المقدّم (من المحفظة)</span><b>${money(quote.down)}</b></div>
              <div class="col" style="gap:2px"><span class="muted small">الإجمالي بالأقساط</span><b>${money(quote.total)}</b></div>${disc}
-             <div class="col" style="gap:2px"><span class="muted small">نسبة المرابحة</span><b>${quote.rate ? quote.rate + '% سنوياً' : 'بدون فوائد'}</b></div>`
+             <div class="col" style="gap:2px"><span class="muted small">الفائدة على المدة كاملة</span><b>${quote.rate ? quote.rate + '%' : 'بدون فوائد'}</b></div>`
           : `<div class="col" style="gap:2px"><span class="muted small">السعر</span><b>${money(quote.price)}</b></div>${disc}
              <div class="col" style="gap:2px"><span class="muted small">المطلوب من المحفظة</span><b>${money(quote.total)}</b></div>`;
         $('#bbLabel').textContent = st.plan === 'installment' ? 'القسط الشهري' : 'الإجمالي';
