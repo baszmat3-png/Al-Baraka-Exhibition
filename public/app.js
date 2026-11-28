@@ -8,12 +8,22 @@
     if (!im || im.tagName !== 'IMG' || im.dataset.fb === '2') return;
     const src = im.getAttribute('src') || '';
     const m = src.match(/^(https:\/\/upload\.wikimedia\.org\/wikipedia\/\w+)\/thumb\/(\w\/\w\w\/[^/]+)\/[^/]+$/);
-    if (m && !im.dataset.fb) { im.dataset.fb = '1'; im.src = m[1] + '/' + m[2]; return; }
+    // فشل المصغّر ← جرّب مصغّراً قياسياً أصغر (وليس الأصل الضخم الذي قد يتجاوز عدة ميغابايت)
+    if (m && !im.dataset.fb && !/\/330px-/.test(src)) { im.dataset.fb = '1'; im.src = src.replace(/\/\d+px-([^/]+)$/, '/330px-$1'); return; }
     im.dataset.fb = '2';
     im.src = /phone|موبايل|آيفون|سامسونج|شاومي/i.test(im.alt || '') ? '/placeholder-phone.svg' : '/placeholder-car.svg';
   }, true);
   const view = $('#view');
   const state = { settings: {}, banners: [], token: localStorage.getItem('token') || null, user: null, tab: 'car', q: '' };
+  const listCache = new Map();
+  for (const t of ['car', 'phone']) { try { const v = localStorage.getItem('lc:/products?type=' + t); if (v) listCache.set('/products?type=' + t, JSON.parse(v)); } catch (_) { /* تجاهل */ } }
+  // جلب مسبق لصفحة المنتج عند لمس البطاقة (قبل انتهاء النقرة)
+  const detailCache = new Map();
+  const prefetch = (id) => { if (!detailCache.has(id)) detailCache.set(id, api('/products/' + id).catch((e) => { detailCache.delete(id); throw e; })); return detailCache.get(id); };
+  document.addEventListener('pointerdown', (e) => {
+    const a = e.target.closest && e.target.closest('a[href^="#/p/"]');
+    if (a) prefetch(a.getAttribute('href').slice(4)).catch(() => {});
+  }, { passive: true });
 
   /* ---------- أدوات ---------- */
   const esc = (v) => String(v == null ? '' : v).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -35,7 +45,13 @@
   };
   // صورة موحدة للمنتجات بلا صور — تختفي تلقائياً عند رفع صورة للمنتج
   const placeholder = (type) => `/placeholder-${type === 'phone' ? 'phone' : 'car'}.svg`;
-  const img = (src, alt, type) => `<img src="${esc(safeUrl(src) || placeholder(type))}" alt="${esc(alt)}${type === 'phone' ? ' · phone' : ''}" loading="lazy">`;
+  // مصغّر أصغر للبطاقات (330px قياسي في ويكيميديا ≈ ثلث الحجم) — الصفحة التفصيلية تبقى 500px
+  const small = (u) => String(u || '').replace(/(upload\.wikimedia\.org\/.+\/thumb\/.+\/)\d+px-([^/]+)$/, '$1330px-$2');
+  let imgN = 0; // أول 4 صور تُحمَّل فوراً بأولوية عالية، والباقي عند الاقتراب منها
+  const img = (src, alt, type) => {
+    const eager = imgN++ < 4;
+    return `<img src="${esc(small(safeUrl(src)) || placeholder(type))}" alt="${esc(alt)}${type === 'phone' ? ' · phone' : ''}" ${eager ? 'fetchpriority="high"' : 'loading="lazy"'} decoding="async">`;
+  };
 
   async function api(path, opts = {}) {
     const headers = { 'Content-Type': 'application/json' };
@@ -143,8 +159,22 @@
   async function loadList() {
     const list = $('#list'); if (!list) return;
     const type = state.tab;
-    const items = await api(`/products?type=${type}${state.q ? '&q=' + encodeURIComponent(state.q) : ''}`);
+    const key = `/products?type=${type}${state.q ? '&q=' + encodeURIComponent(state.q) : ''}`;
+    // عرض فوري من الذاكرة ثم تحديث صامت من السيرفر (stale-while-revalidate)
+    const cached = listCache.get(key);
+    if (cached) { renderList(list, type, cached); }
+    let items;
+    try { items = await api(key); } catch (e) { if (cached) return; throw e; }
+    const fresh = JSON.stringify(items);
+    if (cached && fresh === JSON.stringify(cached)) return;
+    listCache.set(key, items);
+    if (!state.q) { try { localStorage.setItem('lc:' + key, fresh); } catch (_) { /* ممتلئ */ } }
     if (!$('#list')) return;
+    renderList($('#list'), type, items);
+  }
+
+  function renderList(list, type, items) {
+    imgN = 0;
     if (!items.length) { list.innerHTML = '<div class="empty">لا توجد منتجات حالياً</div>'; return; }
     const featured = items.filter((p) => p.featured);
     const est = (p) => p.installment_allowed ? `<span class="mpill">${money(estMonthly(p.price).value)} / شهر</span>` : '<span class="mpill">نقداً</span>';
@@ -175,7 +205,8 @@
 
   /* ---------- صفحة المنتج ---------- */
   async function product(id) {
-    const p = await api('/products/' + id);
+    const p = await prefetch(String(id));
+    setTimeout(() => detailCache.delete(String(id)), 60000); // صلاحية دقيقة
     const s = state.settings;
     const downs = (s.down_options || []).map(Number); const months = (s.month_options || []).map(Number);
     const st = { plan: p.installment_allowed ? 'installment' : 'cash', down: downs[1] || downs[0], months: months[1] || months[0], code: '' };
@@ -184,7 +215,7 @@
     view.innerHTML = `
       <div class="gallery">
         <div class="topbtns"><button class="iconbtn" id="backBtn" aria-label="رجوع">${icon.back}</button></div>
-        <div class="slides" id="gal">${images.length ? images.map((u) => `<div class="slide"><img src="${esc(u)}" alt="${esc(p.name)}"></div>`).join('') : `<div class="slide">${img('', p.name, p.type)}</div>`}</div>
+        <div class="slides" id="gal">${images.length ? images.map((u, i) => `<div class="slide"><img src="${esc(u)}" alt="${esc(p.name)}" ${i ? 'loading="lazy"' : 'fetchpriority="high"'} decoding="async"></div>`).join('') : `<div class="slide">${img('', p.name, p.type)}</div>`}</div>
         ${images.length > 1 ? `<span class="counter" id="gc">1 / ${images.length}</span>` : ''}
         ${p.image_credit ? `<a class="counter" style="bottom:12px;font-weight:500" href="${esc(p.image_credit)}" target="_blank" rel="noopener">صورة توضيحية للموديل · Wikimedia</a>` : ''}
         ${p.status === 'sold' ? '<span class="badge" style="top:auto;bottom:12px">مباع</span>' : p.badge ? `<span class="badge" style="top:auto;bottom:12px">${esc(p.badge)}</span>` : ''}

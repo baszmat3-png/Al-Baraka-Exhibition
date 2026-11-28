@@ -115,3 +115,6 @@ label.field{display:flex;flex-direction:column;gap:6px;font-size:13px;font-weigh
 .sic svg{width:20px;height:20px;stroke:color-mix(in srgb,var(--accent) 70%,#000)}
 .srow .chev{width:18px;height:18px;stroke:#94A3B8;flex-shrink:0}
 .srow .tag{flex-shrink:0}
+.ph,.slide{background:linear-gradient(110deg,#EEF1F5 30%,#F7F8FA 50%,#EEF1F5 70%);background-size:200% 100%;animation:shim 1.2s linear infinite}
+.ph img,.slide img{background:transparent}
+@keyframes shim{to{background-position:-200% 0}}

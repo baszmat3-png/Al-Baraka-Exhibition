@@ -42,6 +42,17 @@ app.get('/img/:id', async (req, res, next) => {
   } catch (e) { next(e); }
 });
 
+// كاش قصير في الذاكرة للقراءات العامة الأكثر طلباً (قائمة المنتجات والإعدادات) — يُمسح عند أي تعديل من الإدارة
+const hot = new Map();
+app.use('/api/admin', (req, res, next) => { if (req.method !== 'GET') hot.clear(); next(); });
+app.get(['/api/products', '/api/bootstrap'], (req, res, next) => {
+  const k = req.originalUrl; const c = hot.get(k);
+  res.set('Cache-Control', 'private, max-age=10, stale-while-revalidate=300');
+  if (c && Date.now() - c.t < 20000) return res.type('json').send(c.body);
+  const json = res.json.bind(res);
+  res.json = (body) => { if (res.statusCode === 200) hot.set(k, { t: Date.now(), body: JSON.stringify(body) }); return json(body); };
+  next();
+});
 app.use('/api/admin', require('./src/admin'));
 app.use('/api', require('./src/api'));
 
@@ -206,6 +217,10 @@ const PORT = process.env.PORT || 3000;
   await seedDemo();
   app.listen(PORT, () => console.log(`🚀 يعمل على المنفذ ${PORT}`));
   require('./src/whatsapp').startReminderLoop();
+  // إبقاء السيرفر مستيقظاً على خطة Render المجانية (تنام بعد 15 دقيقة بلا زيارات فيتأخر أول فتح ~دقيقة)
+  if (process.env.RENDER_EXTERNAL_URL && process.env.KEEP_AWAKE !== 'off') {
+    setInterval(() => { fetch(process.env.RENDER_EXTERNAL_URL + '/health').catch(() => {}); }, 10 * 60 * 1000).unref();
+  }
   // صور توضيحية من ويكيميديا كومنز للمنتجات بلا صور — مرة واحدة عند أول تشغيل
   setTimeout(async () => {
     try {
