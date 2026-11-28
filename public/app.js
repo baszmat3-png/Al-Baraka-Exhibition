@@ -1,0 +1,396 @@
+'use strict';
+(() => {
+  const $ = (s, el = document) => el.querySelector(s);
+  const view = $('#view');
+  const state = { settings: {}, banners: [], token: localStorage.getItem('token') || null, user: null, tab: 'car', q: '' };
+
+  /* ---------- أدوات ---------- */
+  const esc = (v) => String(v == null ? '' : v).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const safeUrl = (u) => (typeof u === 'string' && (/^\/img\/\d+$/.test(u) || /^https:\/\//i.test(u)) ? u : '');
+  const money = (v) => {
+    const s = state.settings;
+    const n = Number(v || 0);
+    const txt = n.toLocaleString('en-US', { maximumFractionDigits: n % 1 ? 2 : 0 });
+    return s.currency === 'IQD' ? `${txt} د.ع` : `${s.currency_symbol || '$'}${txt}`;
+  };
+  const toast = (msg) => { const t = $('#toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove('show'), 2800); };
+  const icon = {
+    car: '<svg viewBox="0 0 24 24"><path d="M5 17h14M3 13l2-6h14l2 6v4H3z"/><circle cx="7.5" cy="17" r="1.5"/><circle cx="16.5" cy="17" r="1.5"/></svg>',
+    phone: '<svg viewBox="0 0 24 24"><rect x="7" y="2.5" width="10" height="19" rx="2.5"/><path d="M11 18.5h2"/></svg>',
+    back: '<svg viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg>',
+    search: '<svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>',
+    pin: '<svg viewBox="0 0 24 24" style="width:14px;height:14px"><path d="M12 21s-7-6-7-11a7 7 0 0 1 14 0c0 5-7 11-7 11z"/><circle cx="12" cy="10" r="2.5"/></svg>',
+    wa: '<svg viewBox="0 0 24 24"><path d="M3 21l1.6-4.7A8.5 8.5 0 1 1 8 19.6z"/><path d="M9 9c0 3 3 6 6 6l1.5-1.5-2-1-1 1c-1 0-2.5-1.5-2.5-2.5l1-1-1-2z"/></svg>'
+  };
+  const img = (src, alt, type) => safeUrl(src) ? `<img src="${esc(safeUrl(src))}" alt="${esc(alt)}" loading="lazy">` : `<div class="noimg">${icon[type] || icon.car}</div>`;
+
+  async function api(path, opts = {}) {
+    const headers = { 'Content-Type': 'application/json' };
+    if (state.token) headers.Authorization = 'Bearer ' + state.token;
+    const res = await fetch('/api' + path, { method: opts.method || 'GET', headers, body: opts.body ? JSON.stringify(opts.body) : undefined });
+    const data = await res.json().catch(() => ({}));
+    if (res.status === 401 && state.token) { logout(true); }
+    if (!res.ok) throw new Error(data.error || 'حدث خطأ');
+    return data;
+  }
+  function logout(silent) { state.token = null; state.user = null; localStorage.removeItem('token'); if (!silent) location.hash = '#/'; }
+
+  function applyTheme() {
+    const s = state.settings;
+    document.documentElement.style.setProperty('--ink', s.primary_color || '#0B1220');
+    document.documentElement.style.setProperty('--accent', s.accent_color || '#F2A93B');
+    document.title = s.app_name || 'قسّطها';
+    const m = document.querySelector('meta[name=theme-color]'); if (m) m.content = s.primary_color || '#0B1220';
+  }
+
+  // قسط تقديري للبطاقات (الحساب الرسمي على السيرفر)
+  function estMonthly(price) {
+    const s = state.settings;
+    const months = Math.max(...(s.month_options || [24]).map(Number).filter((m) => m <= 24), (s.month_options || [24])[0]);
+    const down = Number((s.down_options || [20])[1] || (s.down_options || [20])[0]) / 100;
+    const rate = months <= Number(s.zero_interest_months || 0) ? 0 : Number(s.yearly_rate || 0) / 100;
+    return { value: price * (1 - down) * (1 + rate * months / 12) / months, months, down: down * 100 };
+  }
+
+  /* ---------- الراوتر ---------- */
+  const routes = [
+    [/^#?\/?$/, home], [/^#\/p\/(\d+)$/, product], [/^#\/wallet$/, wallet], [/^#\/orders$/, orders],
+    [/^#\/orders\/(\d+)$/, orderDetail], [/^#\/account$/, account], [/^#\/login$/, login], [/^#\/register$/, register]
+  ];
+  async function router() {
+    const h = location.hash || '#/';
+    const tab = h.startsWith('#/wallet') ? 'wallet' : h.startsWith('#/orders') ? 'orders' : (h.startsWith('#/account') || h.startsWith('#/login') || h.startsWith('#/register')) ? 'account' : 'home';
+    document.querySelectorAll('#tabbar a').forEach((a) => a.classList.toggle('on', a.dataset.tab === tab));
+    for (const [re, fn] of routes) {
+      const m = h.match(re);
+      if (m) { window.scrollTo(0, 0); try { await fn(...m.slice(1)); } catch (e) { view.innerHTML = `<div class="empty">${esc(e.message)}</div>`; } return; }
+    }
+    location.hash = '#/';
+  }
+  const needLogin = () => { if (!state.token) { location.hash = '#/login'; return true; } return false; };
+
+  /* ---------- الرئيسية ---------- */
+  async function home() {
+    const s = state.settings;
+    if (!s.cars_enabled && state.tab === 'car') state.tab = 'phone';
+    if (!s.phones_enabled && state.tab === 'phone') state.tab = 'car';
+    view.innerHTML = `
+      <div class="pad col" style="gap:14px">
+        <div class="row between">
+          <div class="col" style="gap:0"><span class="h1">${esc(s.app_name)}</span><span class="muted">${esc(s.tagline || '')}</span></div>
+          <a class="iconbtn" href="#/wallet" aria-label="المحفظة"><svg viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="14" rx="3"/><path d="M3 10h18M16 15h2"/></svg></a>
+        </div>
+        <label class="search">${icon.search}<input id="q" type="search" placeholder="ابحث عن سيارة أو موبايل" value="${esc(state.q)}" aria-label="بحث"></label>
+        ${s.announcement ? `<div class="announce"><b>●</b>${esc(s.announcement)}</div>` : ''}
+      </div>
+      ${state.banners.length ? `<div class="slider" id="slider"><div class="slides">${state.banners.map((b) => `
+        <button class="slide" data-banner="${b.id}" aria-label="${esc(b.title || 'إعلان')}">${img(b.image, b.title || 'إعلان')}${b.title ? `<span class="cap">${esc(b.title)}</span>` : ''}</button>`).join('')}
+        </div><div class="dots">${state.banners.map((_, i) => `<span class="${i ? '' : 'on'}"></span>`).join('')}</div></div>` : ''}
+      ${s.cars_enabled && s.phones_enabled ? `<div class="pad" style="padding-bottom:4px"><div class="seg" role="tablist">
+        <button data-tab="car" class="${state.tab === 'car' ? 'on' : ''}">${icon.car}سيارات</button>
+        <button data-tab="phone" class="${state.tab === 'phone' ? 'on' : ''}">${icon.phone}موبايلات</button></div></div>` : ''}
+      <div id="list"><div class="pad col" style="gap:10px">${'<div class="skel" style="height:134px"></div>'.repeat(4)}</div></div>`;
+
+    $('#q').addEventListener('input', debounce((e) => { state.q = e.target.value; loadList(); }, 350));
+    view.querySelectorAll('.seg button').forEach((b) => b.onclick = () => { state.tab = b.dataset.tab; home(); });
+    setupSlider();
+    loadList();
+  }
+
+  function setupSlider() {
+    const wrap = $('#slider'); if (!wrap) return;
+    const track = $('.slides', wrap); const dots = wrap.querySelectorAll('.dots span');
+    let i = 0;
+    const step = () => (track.firstElementChild ? track.firstElementChild.offsetWidth + 10 : track.clientWidth);
+    const go = (n) => { i = (n + dots.length) % dots.length; track.scrollTo({ left: step() * i * (getComputedStyle(track).direction === 'rtl' ? -1 : 1), behavior: 'smooth' }); };
+    track.addEventListener('scroll', debounce(() => {
+      i = Math.round(Math.abs(track.scrollLeft) / step());
+      dots.forEach((d, k) => d.classList.toggle('on', k === i));
+    }, 60));
+    clearInterval(state._slideTimer);
+    if (dots.length > 1) state._slideTimer = setInterval(() => { if (document.body.contains(track)) go(i + 1); else clearInterval(state._slideTimer); }, 4500);
+    wrap.querySelectorAll('[data-banner]').forEach((el) => el.onclick = () => {
+      const b = state.banners.find((x) => String(x.id) === el.dataset.banner);
+      fetch(`/api/banners/${b.id}/click`, { method: 'POST' }).catch(() => {});
+      if (!b.link) return;
+      if (b.link.startsWith('#/')) location.hash = b.link;
+      else window.open(b.link, '_blank', 'noopener'); // داخل تطبيق الأندرويد يُفتح بالمتصفح أو التطبيق المناسب
+    });
+  }
+
+  async function loadList() {
+    const list = $('#list'); if (!list) return;
+    const type = state.tab;
+    const items = await api(`/products?type=${type}${state.q ? '&q=' + encodeURIComponent(state.q) : ''}`);
+    if (!$('#list')) return;
+    if (!items.length) { list.innerHTML = '<div class="empty">لا توجد منتجات حالياً</div>'; return; }
+    const featured = items.filter((p) => p.featured);
+    const est = (p) => p.installment_allowed ? `<span class="mpill">${money(estMonthly(p.price).value)} / شهر</span>` : '<span class="mpill">نقداً</span>';
+    const head = estMonthly(1);
+    if (type === 'car') {
+      list.innerHTML = `
+        ${featured.length && !state.q ? `<div class="pad row between" style="padding-bottom:8px"><span class="h2">مميّزة بالأقساط</span></div>
+        <div class="hscroll">${featured.map((p) => `
+          <a class="card fcard" href="#/p/${p.id}"><div class="ph">${img(p.images[0], p.name, 'car')}${p.badge ? `<span class="badge">${esc(p.badge)}</span>` : ''}</div>
+          <div class="col" style="padding:12px 14px 14px"><span class="name">${esc(p.name)}</span>
+          <span class="muted small">${esc([p.year, p.mileage, p.city].filter(Boolean).join(' · '))}</span>
+          <div class="row between" style="align-items:flex-end;margin-top:4px">${p.installment_allowed ? `<div class="col" style="gap:0"><span class="muted small">قسط شهري من</span><b style="font-size:17px">${money(estMonthly(p.price).value)}</b></div>` : '<b>نقداً</b>'}
+          <span class="muted">${money(p.price)}</span></div></div></a>`).join('')}</div>` : ''}
+        <div class="pad row between" style="padding-bottom:8px"><span class="h2">${state.q ? 'نتائج البحث' : 'أحدث السيارات'}</span><span class="muted small">القسط على ${head.months} شهراً · مقدّم ${head.down}%</span></div>
+        <div class="col" style="padding:0 18px;gap:10px">${items.map((p) => `
+          <a class="card lcard" href="#/p/${p.id}"><div class="ph">${img(p.images[0], p.name, 'car')}</div>
+          <div class="body"><span class="name">${esc(p.name)}</span>
+          <div class="chips">${[p.year, p.mileage, p.trim].filter(Boolean).map((c) => `<span class="chip">${esc(c)}</span>`).join('')}</div>
+          <div class="row between" style="margin-top:auto;align-items:flex-end"><div class="col" style="gap:0"><span class="price">${money(p.price)}</span>
+          <span class="muted small">${p.city ? icon.pin + ' ' + esc(p.city) : ''}</span></div>${est(p)}</div></div></a>`).join('')}</div>`;
+    } else {
+      list.innerHTML = `<div class="pad" style="padding-top:8px"><div class="grid2">${items.map((p) => `
+        <a class="card pcard" href="#/p/${p.id}"><div class="ph">${img(p.images[0], p.name, 'phone')}</div>
+        <span class="name" style="font-size:14px">${esc(p.name)}</span><span class="muted small">${esc(p.trim || p.brand || '')}</span>
+        <b>${money(p.price)}</b>${p.installment_allowed ? `<span class="muted small">أو ${money(estMonthly(p.price).value)} / شهر</span>` : ''}</a>`).join('')}</div></div>`;
+    }
+  }
+
+  /* ---------- صفحة المنتج ---------- */
+  async function product(id) {
+    const p = await api('/products/' + id);
+    const s = state.settings;
+    const downs = (s.down_options || []).map(Number); const months = (s.month_options || []).map(Number);
+    const st = { plan: p.installment_allowed ? 'installment' : 'cash', down: downs[1] || downs[0], months: months[1] || months[0], code: '' };
+    const images = (p.images || []).map(safeUrl).filter(Boolean);
+    const specs = [['السنة', p.year], [p.type === 'car' ? 'العداد' : 'السعة', p.mileage || (p.type === 'phone' ? p.trim : '')], ['الفئة', p.type === 'car' ? p.trim : p.brand], ['المدينة', p.city]].filter((x) => x[1]);
+    view.innerHTML = `
+      <div class="gallery">
+        <div class="topbtns"><button class="iconbtn" id="backBtn" aria-label="رجوع">${icon.back}</button></div>
+        <div class="slides" id="gal">${images.length ? images.map((u) => `<div class="slide"><img src="${esc(u)}" alt="${esc(p.name)}"></div>`).join('') : `<div class="slide">${img('', p.name, p.type)}</div>`}</div>
+        ${images.length > 1 ? `<span class="counter" id="gc">1 / ${images.length}</span>` : ''}
+        ${p.status === 'sold' ? '<span class="badge" style="top:auto;bottom:12px">مباع</span>' : p.badge ? `<span class="badge" style="top:auto;bottom:12px">${esc(p.badge)}</span>` : ''}
+      </div>
+      <div class="pad col" style="gap:16px">
+        <div class="row between" style="align-items:flex-start">
+          <div class="col" style="gap:2px"><span class="h1" style="font-size:21px">${esc(p.name)}</span><span class="muted">${esc([p.brand, p.year].filter(Boolean).join(' · '))}</span></div>
+          <div class="col" style="align-items:flex-end;gap:0"><span class="muted small">السعر نقداً</span><b style="font-size:17px">${money(p.price)}</b>
+          ${p.old_price ? `<s class="muted small">${money(p.old_price)}</s>` : ''}</div>
+        </div>
+        ${specs.length ? `<div class="specs">${specs.map(([k, v]) => `<div class="card spec"><span class="muted small">${esc(k)}</span><b>${esc(v)}</b></div>`).join('')}</div>` : ''}
+        ${p.status === 'active' ? `
+        <div class="card col" style="padding:16px;gap:14px">
+          ${p.installment_allowed ? `<div class="seg"><button data-plan="installment">بالأقساط</button><button data-plan="cash">نقداً</button></div>` : ''}
+          <div id="instOpts" class="col" style="gap:12px">
+            <div class="col"><span class="muted" style="font-weight:500;color:#334155">الدفعة الأولى</span><div class="opts">${downs.map((d) => `<button class="opt" data-down="${d}">${d}%</button>`).join('')}</div></div>
+            <div class="col"><span class="muted" style="font-weight:500;color:#334155">مدة التقسيط</span><div class="opts">${months.map((m) => `<button class="opt" data-months="${m}">${m} شهر</button>`).join('')}</div></div>
+          </div>
+          <div class="row"><input class="input" id="code" placeholder="كود الخصم (اختياري)" style="text-transform:uppercase" aria-label="كود الخصم"><button class="btn ghost" id="applyCode" style="width:auto">تطبيق</button></div>
+          <div id="codeMsg" class="small"></div>
+          <div class="sum" id="sum"></div>
+        </div>` : '<div class="card pad empty">هذا المنتج غير متاح حالياً</div>'}
+        ${p.description ? `<div class="card pad"><span class="h2">الوصف</span><p style="white-space:pre-line;line-height:1.8;margin:8px 0 0">${esc(p.description)}</p></div>` : ''}
+        ${(p.specs || []).length ? `<div class="card pad"><span class="h2">المواصفات</span>${p.specs.map((x) => `<div class="kv"><span class="muted">${esc(x.k)}</span><b>${esc(x.v)}</b></div>`).join('')}</div>` : ''}
+        ${s.whatsapp ? `<a class="btn ghost" href="https://wa.me/${esc(String(s.whatsapp).replace(/\D/g, ''))}?text=${encodeURIComponent('استفسار عن: ' + p.name)}" target="_blank" rel="noopener">${icon.wa} استفسار عبر واتساب</a>` : ''}
+      </div>
+      ${p.status === 'active' ? `<div class="buybar"><div class="col" style="gap:0"><span class="muted small" id="bbLabel"></span><b style="font-size:19px" id="bbVal">—</b><span class="muted small" id="bbSub"></span></div>
+        <button class="btn accent" id="buy" style="flex:1">${p.installment_allowed ? 'اطلب بالأقساط' : 'اشترِ الآن'}</button></div>` : ''}`;
+
+    $('#backBtn').onclick = () => (history.length > 1 ? history.back() : (location.hash = '#/'));
+    const gal = $('#gal'); const gc = $('#gc');
+    if (gal && gc) gal.addEventListener('scroll', debounce(() => { gc.textContent = `${Math.round(Math.abs(gal.scrollLeft) / gal.clientWidth) + 1} / ${images.length}`; }, 50));
+    if (p.status !== 'active') return;
+
+    let quote = null;
+    const paint = () => {
+      view.querySelectorAll('[data-plan]').forEach((b) => b.classList.toggle('on', b.dataset.plan === st.plan));
+      view.querySelectorAll('[data-down]').forEach((b) => b.classList.toggle('on', Number(b.dataset.down) === st.down));
+      view.querySelectorAll('[data-months]').forEach((b) => b.classList.toggle('on', Number(b.dataset.months) === st.months));
+      $('#instOpts').style.display = st.plan === 'installment' ? '' : 'none';
+      $('#buy').textContent = st.plan === 'installment' ? 'اطلب بالأقساط' : 'اشترِ الآن';
+    };
+    const refresh = async () => {
+      paint();
+      try {
+        quote = await api('/quote', { method: 'POST', body: { productId: p.id, plan: st.plan, downPercent: st.down, months: st.months, code: st.code || undefined } });
+        const disc = Number(quote.discount) > 0 ? `<div class="col" style="gap:2px"><span class="muted small">الخصم</span><b class="ok">− ${money(quote.discount)}</b></div>` : '';
+        $('#sum').innerHTML = st.plan === 'installment'
+          ? `<div class="col" style="gap:2px"><span class="muted small">المقدّم (من المحفظة)</span><b>${money(quote.down)}</b></div>
+             <div class="col" style="gap:2px"><span class="muted small">الإجمالي بالأقساط</span><b>${money(quote.total)}</b></div>${disc}
+             <div class="col" style="gap:2px"><span class="muted small">نسبة المرابحة</span><b>${quote.rate ? quote.rate + '% سنوياً' : 'بدون فوائد'}</b></div>`
+          : `<div class="col" style="gap:2px"><span class="muted small">السعر</span><b>${money(quote.price)}</b></div>${disc}
+             <div class="col" style="gap:2px"><span class="muted small">المطلوب من المحفظة</span><b>${money(quote.total)}</b></div>`;
+        $('#bbLabel').textContent = st.plan === 'installment' ? 'القسط الشهري' : 'الإجمالي';
+        $('#bbVal').textContent = st.plan === 'installment' ? money(quote.monthly) : money(quote.total);
+        $('#bbSub').textContent = st.plan === 'installment' ? `× ${quote.months} شهر` : '';
+      } catch (e) {
+        if (st.code) { $('#codeMsg').className = 'small err'; $('#codeMsg').textContent = e.message; st.code = ''; return refresh(); }
+        toast(e.message);
+      }
+    };
+    view.querySelectorAll('[data-plan]').forEach((b) => b.onclick = () => { st.plan = b.dataset.plan; refresh(); });
+    view.querySelectorAll('[data-down]').forEach((b) => b.onclick = () => { st.down = Number(b.dataset.down); refresh(); });
+    view.querySelectorAll('[data-months]').forEach((b) => b.onclick = () => { st.months = Number(b.dataset.months); refresh(); });
+    $('#applyCode').onclick = async () => {
+      st.code = $('#code').value.trim().toUpperCase();
+      $('#codeMsg').className = 'small'; $('#codeMsg').textContent = '';
+      await refresh();
+      if (st.code && quote && Number(quote.discount) > 0) { $('#codeMsg').className = 'small ok'; $('#codeMsg').textContent = `تم تطبيق الخصم: ${money(quote.discount)}`; }
+    };
+    $('#buy').onclick = () => {
+      if (needLogin()) return;
+      if (!quote) return;
+      const bal = Number(state.user ? state.user.balance : 0);
+      sheet(`<span class="h2">تأكيد الطلب</span>
+        <div><div class="kv"><span class="muted">المنتج</span><b>${esc(p.name)}</b></div>
+        ${Number(quote.discount) > 0 ? `<div class="kv"><span class="muted">الخصم (${esc(st.code)})</span><b class="ok">− ${money(quote.discount)}</b></div>` : ''}
+        ${st.plan === 'installment' ? `<div class="kv"><span class="muted">الدفعة الأولى</span><b>${money(quote.down)}</b></div>
+        <div class="kv"><span class="muted">القسط الشهري</span><b>${money(quote.monthly)} × ${quote.months}</b></div>` : ''}
+        <div class="kv"><span class="muted">يُخصم الآن من محفظتك</span><b>${money(quote.down)}</b></div>
+        <div class="kv"><span class="muted">رصيدك الحالي</span><b class="${bal >= Number(quote.down) ? 'ok' : 'err'}">${money(bal)}</b></div></div>
+        ${bal < Number(quote.down) ? `<p class="muted" style="margin:0">${esc(s.topup_message)}</p>` : ''}
+        <p class="muted small" style="margin:0">${st.plan === 'installment' ? 'يُراجع الطلب من الإدارة، وفي حال الرفض يُعاد المقدّم لمحفظتك كاملاً.' : ''}</p>
+        <button class="btn accent" id="confirm" ${bal < Number(quote.down) ? 'disabled' : ''}>تأكيد ودفع ${money(quote.down)}</button>
+        ${bal < Number(quote.down) && s.whatsapp ? `<a class="btn ghost" target="_blank" rel="noopener" href="https://wa.me/${esc(String(s.whatsapp).replace(/\D/g, ''))}?text=${encodeURIComponent('أريد شحن محفظتي — رقمي: ' + (state.user ? state.user.phone : ''))}">${icon.wa} اطلب شحن المحفظة</a>` : ''}`,
+      (el, close) => {
+        const c = $('#confirm', el); if (!c) return;
+        c.onclick = async () => {
+          c.disabled = true; c.textContent = 'جارٍ التنفيذ…';
+          try {
+            await api('/orders', { method: 'POST', body: { productId: p.id, plan: st.plan, downPercent: st.down, months: st.months, code: st.code || undefined } });
+            await refreshMe(); close(); toast(st.plan === 'installment' ? 'تم إرسال طلبك، بانتظار موافقة الإدارة' : 'تم الشراء بنجاح'); location.hash = '#/orders';
+          } catch (e) { toast(e.message); c.disabled = false; c.textContent = 'تأكيد'; }
+        };
+      });
+    };
+    refresh();
+  }
+
+  /* ---------- المحفظة ---------- */
+  const txLabel = { topup: ['شحن من الإدارة', 't-green'], deduct: ['خصم من الإدارة', 't-red'], purchase: ['شراء', 't-blue'], down_payment: ['دفعة أولى', 't-blue'], installment: ['تسديد قسط', 't-amber'], refund: ['استرجاع', 't-green'] };
+  async function wallet() {
+    if (needLogin()) return;
+    const w = await api('/wallet'); const s = state.settings;
+    view.innerHTML = `<div class="pad col" style="gap:16px">
+      <span class="h1">المحفظة</span>
+      <div class="hero"><span style="color:#94A3B8;font-size:13px">رصيدك الحالي</span><span class="big">${money(w.balance)}</span>
+        <span style="color:#CBD5E1;font-size:13px;line-height:1.7">🔒 ${esc(s.topup_message)}</span>
+        ${s.whatsapp ? `<a class="btn accent" target="_blank" rel="noopener" href="https://wa.me/${esc(String(s.whatsapp).replace(/\D/g, ''))}?text=${encodeURIComponent('أريد شحن محفظتي — رقمي: ' + (state.user ? state.user.phone : ''))}">${icon.wa} طلب شحن عبر واتساب</a>` : ''}
+      </div>
+      <span class="h2">سجل الحركات</span>
+      <div class="card" style="padding:0 16px">${w.transactions.length ? w.transactions.map((t) => {
+        const [lbl, cls] = txLabel[t.type] || [t.type, 't-gray']; const plus = Number(t.amount) > 0;
+        return `<div class="txrow"><span class="dot ${cls}">${plus ? '+' : '−'}</span><div class="col" style="flex:1;gap:0;min-width:0"><b style="font-size:14px">${esc(lbl)}</b>
+          <span class="muted small" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(t.note || '')}</span><span class="muted small">${new Date(t.created_at).toLocaleString('ar-IQ')}</span></div>
+          <div class="col" style="align-items:flex-end;gap:0"><b class="${plus ? 'ok' : 'err'}">${plus ? '+' : ''}${money(t.amount)}</b><span class="muted small">الرصيد ${money(t.balance_after)}</span></div></div>`;
+      }).join('') : '<div class="empty">لا توجد حركات بعد</div>'}</div></div>`;
+  }
+
+  /* ---------- الطلبات والأقساط ---------- */
+  const orderStatus = { pending: ['بانتظار الموافقة', 't-amber'], active: ['منتظم', 't-green'], paid: ['مدفوع', 't-blue'], delivered: ['تم التسليم', 't-green'], completed: ['مكتمل', 't-green'], rejected: ['مرفوض', 't-red'], cancelled: ['ملغي', 't-gray'] };
+  async function orders() {
+    if (needLogin()) return;
+    const list = await api('/orders');
+    view.innerHTML = `<div class="pad col" style="gap:14px"><span class="h1">أقساطي وطلباتي</span>
+      ${list.length ? list.map((o) => {
+        const [lbl, cls] = orderStatus[o.status] || [o.status, 't-gray'];
+        const pct = o.months ? Math.round(o.paid_count * 100 / o.months) : 100;
+        return o.plan === 'installment' && ['active', 'completed'].includes(o.status) ? `
+        <a class="hero" href="#/orders/${o.id}"><div class="row between"><div class="row"><div style="width:56px;height:44px;border-radius:12px;overflow:hidden" class="ph">${img(o.images[0], '', o.type)}</div>
+          <div class="col" style="gap:0"><b>${esc(o.product_name)}</b><span style="color:#94A3B8;font-size:12px">عقد رقم ${o.id}</span></div></div><span class="tag ${cls}">${lbl}</span></div>
+          <div class="col" style="gap:2px"><span style="color:#94A3B8;font-size:12px">المبلغ المتبقي</span><span class="big" style="font-size:26px">${money(o.remaining)}</span></div>
+          <div class="col" style="gap:6px"><div class="bar"><i style="width:${pct}%"></i></div><div class="row between" style="font-size:12px;color:#CBD5E1"><span>تم دفع ${o.paid_count} من ${o.months} قسطاً</span><span>${pct}%</span></div></div>
+          ${o.next_installment ? `<div class="row between" style="background:#1E293B;border-radius:14px;padding:12px"><div class="col" style="gap:0"><span style="color:#94A3B8;font-size:12px">القسط القادم · ${new Date(o.next_installment.due_date).toLocaleDateString('ar-IQ')}</span><b>${money(o.next_installment.amount)}</b></div><span class="tag" style="background:var(--accent);color:var(--ink)">التفاصيل</span></div>` : ''}
+        </a>` : `
+        <div class="card row" style="padding:12px;align-items:center"><div style="width:64px;height:52px;border-radius:12px;overflow:hidden;flex-shrink:0" class="ph">${img(o.images[0], '', o.type)}</div>
+          <div class="col" style="flex:1;gap:2px;min-width:0"><b class="name" style="font-size:14px">${esc(o.product_name)}</b><span class="muted small">${o.plan === 'cash' ? 'نقداً' : `أقساط ${o.months} شهر`} · ${money(o.total)}</span>
+          ${o.admin_note ? `<span class="muted small">ملاحظة: ${esc(o.admin_note)}</span>` : ''}</div><span class="tag ${cls}">${lbl}</span></div>`;
+      }).join('') : '<div class="empty">لا توجد طلبات بعد<br><br><a class="btn" href="#/" style="width:auto">تصفّح المنتجات</a></div>'}</div>`;
+  }
+
+  async function orderDetail(id) {
+    if (needLogin()) return;
+    const [list, inst] = await Promise.all([api('/orders'), api(`/orders/${id}/installments`)]);
+    const o = list.find((x) => String(x.id) === String(id)); if (!o) throw new Error('غير موجود');
+    const firstUnpaid = inst.find((i) => !i.paid_at);
+    const today = new Date().toISOString().slice(0, 10);
+    view.innerHTML = `<div class="pad col" style="gap:14px">
+      <div class="row"><a class="iconbtn" href="#/orders" aria-label="رجوع">${icon.back}</a><span class="h2">${esc(o.product_name)}</span></div>
+      <div class="card row between" style="padding:16px"><div class="col" style="gap:2px"><span class="muted small">رصيد المحفظة</span><b>${money(state.user.balance)}</b></div>
+        <div class="col" style="gap:2px;align-items:flex-end"><span class="muted small">المتبقي</span><b>${money(o.remaining)}</b></div></div>
+      <span class="h2">جدول الأقساط</span>
+      <div class="card" style="padding:0 16px">${inst.map((i) => {
+        const paid = !!i.paid_at; const late = !paid && i.due_date.slice(0, 10) < today; const next = firstUnpaid && firstUnpaid.id === i.id;
+        return `<div class="txrow"><span class="dot ${paid ? 't-green' : next ? 't-amber' : late ? 't-red' : 't-gray'}">${i.n}</span>
+          <div class="col" style="flex:1;gap:0"><b style="font-size:14px">${new Date(i.due_date).toLocaleDateString('ar-IQ', { year: 'numeric', month: 'long', day: 'numeric' })}</b><span class="muted small">${money(i.amount)}</span></div>
+          ${paid ? '<span class="tag t-green">مدفوع</span>' : next && o.status === 'active' ? `<button class="btn accent" style="width:auto;height:40px" data-pay="${i.id}" data-amt="${i.amount}">ادفع</button>` : `<span class="tag ${late ? 't-red' : 't-gray'}">${late ? 'متأخر' : 'قادم'}</span>`}</div>`;
+      }).join('')}</div></div>`;
+    view.querySelectorAll('[data-pay]').forEach((b) => b.onclick = () => sheet(`<span class="h2">تسديد القسط</span>
+      <p class="muted" style="margin:0">سيُخصم ${money(b.dataset.amt)} من محفظتك (رصيدك ${money(state.user.balance)}).</p>
+      <button class="btn accent" id="okPay">تأكيد الدفع</button>`, (el, close) => {
+        $('#okPay', el).onclick = async (e) => {
+          e.target.disabled = true;
+          try { await api(`/installments/${b.dataset.pay}/pay`, { method: 'POST' }); await refreshMe(); close(); toast('تم تسديد القسط'); orderDetail(id); }
+          catch (err) { toast(err.message); e.target.disabled = false; }
+        };
+      }));
+  }
+
+  /* ---------- الحساب ---------- */
+  async function account() {
+    if (needLogin()) return;
+    await refreshMe(); const u = state.user; const s = state.settings;
+    view.innerHTML = `<div class="pad col" style="gap:14px"><span class="h1">حسابي</span>
+      <div class="card row" style="padding:16px"><div class="dot t-blue" style="width:52px;height:52px;font-size:20px">${esc(u.name.slice(0, 1))}</div>
+        <div class="col" style="gap:0"><b>${esc(u.name)}</b><span class="muted" dir="ltr" style="text-align:right">${esc(u.phone)}</span></div></div>
+      <div class="card" style="padding:0 16px">
+        <a class="kv" href="#/wallet"><span>المحفظة</span><b>${money(u.balance)}</b></a>
+        <a class="kv" href="#/orders"><span>طلباتي وأقساطي</span><span class="muted">›</span></a>
+        ${s.whatsapp ? `<a class="kv" target="_blank" rel="noopener" href="https://wa.me/${esc(String(s.whatsapp).replace(/\D/g, ''))}"><span>تواصل مع الدعم</span><span class="muted">واتساب ›</span></a>` : ''}
+        ${s.support_phone ? `<a class="kv" href="tel:${esc(s.support_phone)}"><span>اتصل بنا</span><span class="muted" dir="ltr">${esc(s.support_phone)}</span></a>` : ''}
+        ${u.role === 'admin' ? '<a class="kv" href="/admin"><span>لوحة التحكم</span><span class="muted">›</span></a>' : ''}
+      </div>
+      <button class="btn ghost" id="lo">تسجيل الخروج</button>
+      <button class="btn ghost" id="loAll" style="color:var(--red)">تسجيل الخروج من كل الأجهزة</button></div>`;
+    $('#lo').onclick = () => { logout(); toast('تم تسجيل الخروج'); };
+    $('#loAll').onclick = async () => { await api('/auth/logout-all', { method: 'POST' }).catch(() => {}); logout(); };
+  }
+
+  function authForm(isReg) {
+    view.innerHTML = `<div class="pad col" style="gap:16px;padding-top:40px">
+      <span class="h1">${isReg ? 'إنشاء حساب' : 'تسجيل الدخول'}</span><span class="muted">${esc(state.settings.app_name)} — ${esc(state.settings.tagline || '')}</span>
+      <form id="f" class="col" style="gap:12px">
+        ${isReg ? '<label class="field">الاسم الكامل<input class="input" name="name" required autocomplete="name"></label>' : ''}
+        <label class="field">رقم الهاتف<input class="input" name="phone" required inputmode="tel" placeholder="07xxxxxxxxx" dir="ltr" autocomplete="tel"></label>
+        ${isReg ? '<label class="field">المدينة<input class="input" name="city" autocomplete="address-level2"></label>' : ''}
+        <label class="field">كلمة المرور<input class="input" name="password" type="password" required minlength="6" autocomplete="${isReg ? 'new-password' : 'current-password'}"></label>
+        <button class="btn">${isReg ? 'إنشاء الحساب' : 'دخول'}</button>
+      </form>
+      <a href="${isReg ? '#/login' : '#/register'}" class="muted" style="text-align:center">${isReg ? 'لديك حساب؟ سجّل الدخول' : 'ليس لديك حساب؟ أنشئ حساباً'}</a></div>`;
+    $('#f').onsubmit = async (e) => {
+      e.preventDefault(); const btn = $('button', e.target); btn.disabled = true;
+      try {
+        const data = Object.fromEntries(new FormData(e.target));
+        const r = await api(isReg ? '/auth/register' : '/auth/login', { method: 'POST', body: data });
+        state.token = r.token; state.user = r.user; localStorage.setItem('token', r.token);
+        toast('أهلاً ' + r.user.name); history.length > 1 ? history.back() : (location.hash = '#/');
+      } catch (err) { toast(err.message); btn.disabled = false; }
+    };
+  }
+  const login = () => authForm(false);
+  const register = () => authForm(true);
+
+  /* ---------- عام ---------- */
+  function sheet(html, bind) {
+    const bg = document.createElement('div'); bg.className = 'sheet-bg';
+    bg.innerHTML = `<div class="sheet" role="dialog" aria-modal="true">${html}<button class="btn ghost" data-close>إلغاء</button></div>`;
+    const close = () => bg.remove();
+    bg.onclick = (e) => { if (e.target === bg || e.target.hasAttribute('data-close')) close(); };
+    document.body.appendChild(bg); bind && bind(bg, close);
+  }
+  function debounce(fn, ms) { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; }
+  async function refreshMe() { if (!state.token) return; try { state.user = await api('/me'); } catch (_) { /* ignore */ } }
+
+  (async () => {
+    try {
+      const b = await api('/bootstrap'); state.settings = b.settings; state.banners = b.banners;
+    } catch (_) { view.innerHTML = '<div class="empty">تعذّر الاتصال بالخادم، تحقق من الإنترنت</div>'; return; }
+    applyTheme(); await refreshMe();
+    window.addEventListener('hashchange', router); router();
+  })();
+})();

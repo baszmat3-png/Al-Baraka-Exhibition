@@ -1,0 +1,107 @@
+'use strict';
+const path = require('path');
+const express = require('express');
+const helmet = require('helmet');
+const compression = require('compression');
+const bcrypt = require('bcryptjs');
+const db = require('./src/db');
+
+const app = express();
+app.set('trust proxy', 1); // Render يعمل خلف proxy
+app.disable('x-powered-by');
+
+app.use(helmet({
+  contentSecurityPolicy: {
+    directives: {
+      defaultSrc: ["'self'"],
+      scriptSrc: ["'self'"],
+      styleSrc: ["'self'", "'unsafe-inline'", 'https://fonts.googleapis.com'],
+      fontSrc: ["'self'", 'https://fonts.gstatic.com'],
+      imgSrc: ["'self'", 'data:', 'blob:', 'https:'],
+      connectSrc: ["'self'"],
+      frameAncestors: ["'none'"]
+    }
+  },
+  crossOriginEmbedderPolicy: false
+}));
+app.use(compression());
+app.use(express.json({ limit: '200kb' }));
+
+app.get('/health', (req, res) => res.json({ ok: true }));
+
+// الصور المرفوعة من لوحة التحكم (مخزنة في قاعدة البيانات حتى لا تضيع عند إعادة النشر)
+app.get('/img/:id', async (req, res, next) => {
+  try {
+    const { rows } = await db.query('SELECT mime, data FROM images WHERE id = $1', [Number(req.params.id) || 0]);
+    if (!rows.length) return res.status(404).end();
+    res.set('Content-Type', rows[0].mime);
+    res.set('Cache-Control', 'public, max-age=31536000, immutable');
+    res.send(rows[0].data);
+  } catch (e) { next(e); }
+});
+
+app.use('/api/admin', require('./src/admin'));
+app.use('/api', require('./src/api'));
+
+app.use(express.static(path.join(__dirname, 'public'), { maxAge: '1h', extensions: ['html'] }));
+app.get('/admin', (req, res) => res.sendFile(path.join(__dirname, 'public', 'admin.html')));
+app.get('*', (req, res) => res.sendFile(path.join(__dirname, 'public', 'index.html')));
+
+// معالج الأخطاء: لا نكشف تفاصيل داخلية للعميل
+app.use((err, req, res, next) => { // eslint-disable-line no-unused-vars
+  const status = err.status || (err.code === '23505' ? 400 : 500);
+  if (status >= 500) console.error(err);
+  const msg = status >= 500
+    ? (String(err.message || '').startsWith('BALANCE_GUARD') ? 'عملية رصيد مرفوضة' : 'حدث خطأ في الخادم')
+    : err.message;
+  res.status(status).json({ error: msg });
+});
+
+async function seedAdmin() {
+  const phone = process.env.ADMIN_PHONE;
+  const password = process.env.ADMIN_PASSWORD;
+  if (!phone || !password) {
+    console.warn('⚠️ ADMIN_PHONE / ADMIN_PASSWORD غير محددين — لن يُنشأ حساب أدمن تلقائياً.');
+    return;
+  }
+  const ex = await db.query('SELECT id, role FROM users WHERE phone = $1', [phone]);
+  if (!ex.rowCount) {
+    await db.query("INSERT INTO users (name, phone, password_hash, role) VALUES ('المدير', $1, $2, 'admin')", [phone, await bcrypt.hash(password, 11)]);
+    console.log('✅ تم إنشاء حساب الأدمن:', phone);
+  } else if (ex.rows[0].role !== 'admin') {
+    await db.query("UPDATE users SET role = 'admin' WHERE id = $1", [ex.rows[0].id]);
+  }
+}
+
+async function seedDemo() {
+  if (process.env.SEED_DEMO !== 'true') return;
+  const n = await db.query('SELECT count(*)::int AS n FROM products');
+  if (n.rows[0].n > 0) return;
+  const cars = [
+    ['تويوتا لاند كروزر', 'Toyota', 2025, '60,000 كم', 'GX.R Limited', 'بغداد', 69000, true, 'الأكثر طلباً'],
+    ['هيونداي توسان', 'Hyundai', 2025, '9,600 كم', 'Mid', 'بغداد', 21500, true, 'جديدة'],
+    ['جيب جراند شيروكي', 'Jeep', 2024, '39,000 كم', 'Overland', 'الأنبار', 43000, false, null],
+    ['تويوتا كامري', 'Toyota', 2025, '51,000 ميل', 'SE', 'الفلوجة', 23000, false, null],
+    ['كيا سورينتو', 'Kia', 2023, '36,000 كم', 'Top Grade', 'بغداد', 25000, false, null],
+    ['كيا سبورتاج', 'Kia', 2024, '25,500 كم', 'GT-Line', 'بغداد', 22500, false, null]
+  ];
+  for (const [i, c] of cars.entries()) {
+    await db.query(`INSERT INTO products (type,name,brand,year,mileage,trim,city,price,featured,badge,sort,specs)
+      VALUES ('car',$1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`, [...c, i, JSON.stringify([{ k: 'ناقل الحركة', v: 'أوتوماتيك' }])]);
+  }
+  const phones = [['آيفون 17 برو', 'Apple', '256GB', 1350], ['سامسونج S25 ألترا', 'Samsung', '512GB', 1200], ['شاومي 15', 'Xiaomi', '256GB', 650]];
+  for (const p of phones) {
+    await db.query(`INSERT INTO products (type,name,brand,trim,price,specs) VALUES ('phone',$1,$2,$3,$4,$5)`,
+      [p[0], p[1], p[2], p[3], JSON.stringify([{ k: 'الحالة', v: 'جديد' }, { k: 'السعة', v: p[2] }])]);
+  }
+  await db.query(`INSERT INTO discount_codes (code, kind, value, applies_to, max_uses) VALUES ('WELCOME10','percent',10,'all',100) ON CONFLICT DO NOTHING`);
+  console.log('✅ تمت إضافة بيانات تجريبية');
+}
+
+const PORT = process.env.PORT || 3000;
+(async () => {
+  await db.init();
+  await seedAdmin();
+  await seedDemo();
+  app.listen(PORT, () => console.log(`🚀 يعمل على المنفذ ${PORT}`));
+})().catch((e) => { console.error(e); process.exit(1); });

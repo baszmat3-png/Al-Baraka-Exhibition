@@ -1,0 +1,439 @@
+'use strict';
+(() => {
+  const $ = (s, el = document) => el.querySelector(s);
+  const page = $('#page');
+  let token = localStorage.getItem('admin_token');
+  let settings = {};
+
+  const esc = (v) => String(v == null ? '' : v).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const safeUrl = (u) => (typeof u === 'string' && (/^\/img\/\d+$/.test(u) || /^https:\/\//i.test(u)) ? u : '');
+  const money = (v) => { const n = Number(v || 0); const t = n.toLocaleString('en-US', { maximumFractionDigits: 2 }); return settings.currency === 'IQD' ? `${t} د.ع` : `${settings.currency_symbol || '$'}${t}`; };
+  const date = (d) => (d ? new Date(d).toLocaleString('ar-IQ') : '—');
+  const toast = (m) => { const t = $('#toast'); t.textContent = m; t.classList.add('show'); clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove('show'), 3000); };
+  const statusTag = { pending: ['بانتظار الموافقة', 't-amber'], active: ['أقساط فعّالة', 't-green'], paid: ['مدفوع', 't-blue'], delivered: ['تم التسليم', 't-green'], completed: ['مكتمل', 't-green'], rejected: ['مرفوض', 't-red'], cancelled: ['ملغي', 't-gray'] };
+  const txType = { topup: 'شحن', deduct: 'خصم إداري', purchase: 'شراء', down_payment: 'دفعة أولى', installment: 'قسط', refund: 'استرجاع' };
+  const tag = (s) => { const [l, c] = statusTag[s] || [s, 't-gray']; return `<span class="tag ${c}">${l}</span>`; };
+
+  async function api(path, opts = {}) {
+    const headers = { Authorization: 'Bearer ' + token };
+    let body = opts.body;
+    if (body && !(body instanceof Blob)) { headers['Content-Type'] = 'application/json'; body = JSON.stringify(body); }
+    if (body instanceof Blob) headers['Content-Type'] = body.type;
+    const res = await fetch('/api' + path, { method: opts.method || 'GET', headers, body });
+    const data = await res.json().catch(() => ({}));
+    if (res.status === 401 || res.status === 403 && /مصرح/.test(data.error || '')) { showLogin(); throw new Error(data.error || 'انتهت الجلسة'); }
+    if (!res.ok) throw new Error(data.error || 'خطأ');
+    return data;
+  }
+
+  /* تصغير الصورة قبل الرفع (أقصى عرض 1600) */
+  async function uploadImage(file) {
+    const bmp = await createImageBitmap(file);
+    const scale = Math.min(1, 1600 / bmp.width);
+    const c = document.createElement('canvas'); c.width = Math.round(bmp.width * scale); c.height = Math.round(bmp.height * scale);
+    c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
+    const blob = await new Promise((r) => c.toBlob(r, 'image/jpeg', 0.85));
+    return (await api('/admin/images', { method: 'POST', body: blob })).url;
+  }
+  function pickFiles(multiple) {
+    return new Promise((resolve) => {
+      const i = document.createElement('input'); i.type = 'file'; i.accept = 'image/*'; i.multiple = !!multiple;
+      i.onchange = () => resolve([...i.files]); i.click();
+    });
+  }
+
+  function modal(html, bind) {
+    const m = $('#modal'); m.innerHTML = `<div class="dlg">${html}</div>`; m.hidden = false;
+    const close = () => { m.hidden = true; m.innerHTML = ''; };
+    m.onclick = (e) => { if (e.target === m || e.target.hasAttribute('data-close')) close(); };
+    bind && bind(m, close);
+  }
+  const formData = (form) => {
+    const o = {};
+    form.querySelectorAll('[name]').forEach((el) => { o[el.name] = el.type === 'checkbox' ? el.checked : el.value; });
+    return o;
+  };
+
+  /* ---------- تسجيل الدخول ---------- */
+  function showLogin() { $('#shell').hidden = true; $('#login').hidden = false; localStorage.removeItem('admin_token'); }
+  $('#loginForm').onsubmit = async (e) => {
+    e.preventDefault();
+    try {
+      const r = await fetch('/api/auth/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(formData(e.target)) });
+      const d = await r.json(); if (!r.ok) throw new Error(d.error);
+      if (d.user.role !== 'admin') throw new Error('هذا الحساب ليس أدمن');
+      token = d.token; localStorage.setItem('admin_token', token); start();
+    } catch (err) { toast(err.message); }
+  };
+  $('#logout').onclick = () => { token = null; showLogin(); };
+  $('#menuBtn').onclick = () => $('#side').classList.toggle('open');
+
+  /* ---------- التنقل ---------- */
+  const pages = { dashboard, orders, overdue, products, banners, codes, users, settings: settingsPage, security };
+  const titles = { dashboard: 'الرئيسية', orders: 'الطلبات', overdue: 'الأقساط المتأخرة', products: 'المنتجات', banners: 'سلايدر الإعلانات', codes: 'أكواد الخصم', users: 'المستخدمون والمحفظة', settings: 'الإعدادات والتصميم', security: 'الأمان والسجل' };
+  async function go(name) {
+    if (!pages[name]) name = 'dashboard';
+    location.hash = name;
+    document.querySelectorAll('#menu a').forEach((a) => a.classList.toggle('on', a.dataset.page === name));
+    $('#pageTitle').textContent = titles[name]; $('#side').classList.remove('open');
+    page.innerHTML = '<div class="empty">جارٍ التحميل…</div>';
+    try { await pages[name](); } catch (e) { page.innerHTML = `<div class="empty err">${esc(e.message)}</div>`; }
+  }
+  document.querySelectorAll('#menu a').forEach((a) => a.onclick = () => go(a.dataset.page));
+
+  async function start() {
+    try {
+      const me = await api('/me'); if (me.role !== 'admin') return showLogin();
+      settings = await api('/admin/settings');
+      $('#login').hidden = true; $('#shell').hidden = false;
+      $('#adminName').textContent = me.name; $('#brandName').textContent = settings.app_name;
+      document.documentElement.style.setProperty('--ink', settings.primary_color); document.documentElement.style.setProperty('--accent', settings.accent_color);
+      go((location.hash || '#dashboard').slice(1));
+    } catch (_) { showLogin(); }
+  }
+
+  /* ---------- الرئيسية ---------- */
+  async function dashboard() {
+    const s = await api('/admin/stats');
+    $('#pendingBadge').textContent = s.orders.pending || '';
+    page.innerHTML = `
+      <div class="stats">
+        <div class="card stat dark"><span class="muted">إجمالي المبيعات</span><b>${money(s.orders.sales)}</b></div>
+        <div class="card stat"><span class="muted">طلبات بانتظار الموافقة</span><b>${s.orders.pending}</b></div>
+        <div class="card stat"><span class="muted">عقود أقساط فعّالة</span><b>${s.orders.active}</b></div>
+        <div class="card stat"><span class="muted">أقساط متأخرة</span><b class="${s.overdue ? 'err' : ''}">${s.overdue}</b><span class="muted">${money(s.overdue_amount)}</span></div>
+        <div class="card stat"><span class="muted">المستخدمون</span><b>${s.users}</b></div>
+        <div class="card stat"><span class="muted">مجموع أرصدة المحافظ</span><b>${money(s.balances)}</b></div>
+        <div class="card stat"><span class="muted">سيارات / موبايلات معروضة</span><b>${s.cars} / ${s.phones}</b></div>
+        <div class="card stat"><span class="muted">نقرات الإعلانات</span><b>${s.banner_clicks}</b></div>
+      </div>
+      <div class="card"><div class="toolbar" style="justify-content:space-between;margin-bottom:10px"><b>أحدث الطلبات</b><button class="btn sm" data-go="orders">عرض الكل</button></div>
+      <div class="tablewrap" style="border:0"><table><thead><tr><th>#</th><th>العميل</th><th>المنتج</th><th>النوع</th><th>الإجمالي</th><th>الحالة</th><th>التاريخ</th></tr></thead><tbody>
+      ${s.recent.map((o) => `<tr><td>${o.id}</td><td>${esc(o.user_name)}</td><td>${esc(o.product_name)}</td><td>${o.plan === 'cash' ? 'نقداً' : 'أقساط'}</td><td>${money(o.total)}</td><td>${tag(o.status)}</td><td>${date(o.created_at)}</td></tr>`).join('') || '<tr><td colspan="7" class="empty">لا توجد طلبات</td></tr>'}
+      </tbody></table></div></div>`;
+    page.querySelectorAll('[data-go]').forEach((b) => b.onclick = () => go(b.dataset.go));
+  }
+
+  /* ---------- الطلبات ---------- */
+  async function orders(filter = '') {
+    const list = await api('/admin/orders' + (filter ? '?status=' + filter : ''));
+    page.innerHTML = `<div class="toolbar"><select id="fs"><option value="">كل الحالات</option>${Object.entries(statusTag).map(([k, [l]]) => `<option value="${k}" ${k === filter ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
+      <div class="tablewrap"><table><thead><tr><th>#</th><th>العميل</th><th>المنتج</th><th>الخطة</th><th>الخصم</th><th>المدفوع مقدماً</th><th>الإجمالي</th><th>الأقساط</th><th>الحالة</th><th></th></tr></thead><tbody>
+      ${list.map((o) => `<tr><td>${o.id}</td><td>${esc(o.user_name)}<br><small class="muted" dir="ltr">${esc(o.user_phone)}</small></td><td>${esc(o.product_name)}</td>
+        <td>${o.plan === 'cash' ? 'نقداً' : `${o.months} شهر × ${money(o.monthly)}`}</td><td>${o.discount_code ? `${esc(o.discount_code)}<br><small class="ok">−${money(o.discount_amount)}</small>` : '—'}</td>
+        <td>${money(o.down_payment)}</td><td>${money(o.total)}</td><td>${o.plan === 'installment' ? `${o.paid_count}/${o.months}${o.overdue ? ` <span class="tag t-red">${o.overdue} متأخر</span>` : ''}` : '—'}</td><td>${tag(o.status)}</td>
+        <td><div class="actions"><button class="btn sm" data-view="${o.id}">عرض</button>
+        ${o.status === 'pending' ? `<button class="btn sm primary" data-approve="${o.id}">موافقة</button>` : ''}
+        ${['pending', 'paid'].includes(o.status) ? `<button class="btn sm danger" data-reject="${o.id}">رفض</button>` : ''}
+        ${o.status === 'paid' ? `<button class="btn sm" data-deliver="${o.id}">تم التسليم</button>` : ''}</div></td></tr>`).join('') || '<tr><td colspan="10" class="empty">لا توجد طلبات</td></tr>'}
+      </tbody></table></div>`;
+    $('#fs').onchange = (e) => orders(e.target.value);
+    page.querySelectorAll('[data-approve]').forEach((b) => b.onclick = () => noteDialog('الموافقة على الطلب وإنشاء جدول الأقساط', 'موافقة', async (note) => { await api(`/admin/orders/${b.dataset.approve}/approve`, { method: 'POST', body: { note } }); toast('تمت الموافقة'); orders(filter); }));
+    page.querySelectorAll('[data-reject]').forEach((b) => b.onclick = () => noteDialog('رفض الطلب — سيُعاد المبلغ المدفوع لمحفظة العميل تلقائياً', 'رفض وإرجاع المبلغ', async (note) => { await api(`/admin/orders/${b.dataset.reject}/reject`, { method: 'POST', body: { note } }); toast('تم الرفض وإرجاع المبلغ'); orders(filter); }));
+    page.querySelectorAll('[data-deliver]').forEach((b) => b.onclick = async () => { await api(`/admin/orders/${b.dataset.deliver}/deliver`, { method: 'POST', body: {} }); toast('تم التحديث'); orders(filter); });
+    page.querySelectorAll('[data-view]').forEach((b) => b.onclick = async () => {
+      const d = await api('/admin/orders/' + b.dataset.view);
+      modal(`<h3>طلب #${d.order.id} — ${esc(d.order.product_name)}</h3><div>${tag(d.order.status)} · ${esc(d.order.user_name)} (${esc(d.order.user_phone)})</div>
+        ${d.order.admin_note ? `<div class="muted">ملاحظة: ${esc(d.order.admin_note)}</div>` : ''}
+        <div class="tablewrap"><table style="min-width:0"><thead><tr><th>القسط</th><th>الاستحقاق</th><th>المبلغ</th><th>الحالة</th></tr></thead><tbody>
+        ${d.installments.map((i) => `<tr><td>${i.n}</td><td>${new Date(i.due_date).toLocaleDateString('ar-IQ')}</td><td>${money(i.amount)}</td><td>${i.paid_at ? `<span class="tag t-green">مدفوع ${new Date(i.paid_at).toLocaleDateString('ar-IQ')}</span>` : new Date(i.due_date) < new Date() ? '<span class="tag t-red">متأخر</span>' : '<span class="tag t-gray">قادم</span>'}</td></tr>`).join('') || '<tr><td colspan="4" class="empty">لا يوجد جدول أقساط</td></tr>'}
+        </tbody></table></div><div class="foot"><button class="btn" data-close>إغلاق</button></div>`);
+    });
+  }
+  function noteDialog(title, okText, fn) {
+    modal(`<h3>${esc(title)}</h3><label>ملاحظة للعميل (اختياري)<textarea id="nt"></textarea></label><div class="foot"><button class="btn primary" id="ok">${esc(okText)}</button><button class="btn" data-close>إلغاء</button></div>`,
+      (m, close) => { $('#ok', m).onclick = async (e) => { e.target.disabled = true; try { await fn($('#nt', m).value); close(); } catch (err) { toast(err.message); e.target.disabled = false; } }; });
+  }
+
+  async function overdue() {
+    const list = await api('/admin/installments/overdue');
+    page.innerHTML = `<div class="tablewrap"><table><thead><tr><th>العميل</th><th>الهاتف</th><th>المنتج</th><th>القسط</th><th>المبلغ</th><th>الاستحقاق</th><th>التأخير</th><th></th></tr></thead><tbody>
+      ${list.map((i) => `<tr><td>${esc(i.user_name)}</td><td dir="ltr">${esc(i.user_phone)}</td><td>${esc(i.product_name)}</td><td>${i.n}</td><td>${money(i.amount)}</td><td>${new Date(i.due_date).toLocaleDateString('ar-IQ')}</td><td><span class="tag t-red">${i.days_late} يوم</span></td>
+      <td><a class="btn sm" target="_blank" rel="noopener" href="https://wa.me/${esc(String(i.user_phone).replace(/^0/, '964').replace(/\D/g, ''))}?text=${encodeURIComponent(`تذكير: القسط رقم ${i.n} لـ ${i.product_name} بقيمة ${money(i.amount)} متأخر ${i.days_late} يوم.`)}">تذكير واتساب</a></td></tr>`).join('') || '<tr><td colspan="8" class="empty">لا توجد أقساط متأخرة 👍</td></tr>'}
+      </tbody></table></div>`;
+  }
+
+  /* ---------- المنتجات ---------- */
+  async function products() {
+    const list = await api('/admin/products');
+    page.innerHTML = `<div class="toolbar"><button class="btn primary" id="add">+ إضافة منتج</button><input id="pq" placeholder="بحث بالاسم"><select id="pt"><option value="">الكل</option><option value="car">سيارات</option><option value="phone">موبايلات</option></select></div>
+      <div class="tablewrap"><table><thead><tr><th></th><th>الاسم</th><th>النوع</th><th>السنة / الفئة</th><th>المدينة</th><th>السعر</th><th>مميز</th><th>أقساط</th><th>الحالة</th><th></th></tr></thead><tbody id="pb"></tbody></table></div>`;
+    const paint = () => {
+      const q = $('#pq').value.trim(); const t = $('#pt').value;
+      $('#pb').innerHTML = list.filter((p) => (!q || p.name.includes(q)) && (!t || p.type === t)).map((p) => `<tr>
+        <td>${safeUrl(p.images[0]) ? `<img class="thumb" src="${esc(safeUrl(p.images[0]))}" alt="">` : '<div class="thumb"></div>'}</td>
+        <td><b>${esc(p.name)}</b>${p.badge ? ` <span class="tag t-amber">${esc(p.badge)}</span>` : ''}</td><td>${p.type === 'car' ? 'سيارة' : 'موبايل'}</td>
+        <td>${esc([p.year, p.trim].filter(Boolean).join(' · '))}</td><td>${esc(p.city || '')}</td><td>${money(p.price)}</td><td>${p.featured ? '⭐' : ''}</td><td>${p.installment_allowed ? '✓' : '—'}</td>
+        <td>${p.status === 'active' ? '<span class="tag t-green">معروض</span>' : p.status === 'sold' ? '<span class="tag t-blue">مباع</span>' : '<span class="tag t-gray">مخفي</span>'}</td>
+        <td><div class="actions"><button class="btn sm" data-edit="${p.id}">تعديل</button><button class="btn sm danger" data-del="${p.id}">حذف</button></div></td></tr>`).join('') || '<tr><td colspan="10" class="empty">لا توجد منتجات</td></tr>';
+      page.querySelectorAll('[data-edit]').forEach((b) => b.onclick = () => productForm(list.find((x) => String(x.id) === b.dataset.edit)));
+      page.querySelectorAll('[data-del]').forEach((b) => b.onclick = async () => { if (!confirm('حذف المنتج؟ (إذا عليه طلبات سيتم إخفاؤه فقط)')) return; await api('/admin/products/' + b.dataset.del, { method: 'DELETE' }); toast('تم'); products(); });
+    };
+    $('#pq').oninput = paint; $('#pt').onchange = paint; $('#add').onclick = () => productForm(null); paint();
+  }
+
+  function productForm(p) {
+    const d = p || { type: 'car', images: [], specs: [], installment_allowed: true, status: 'active', featured: false, sort: 0 };
+    let images = [...(d.images || [])];
+    let specs = [...(d.specs || [])];
+    modal(`<h3>${p ? 'تعديل منتج' : 'إضافة منتج'}</h3>
+      <form class="form" id="pf">
+        <label>النوع<select name="type"><option value="car" ${d.type === 'car' ? 'selected' : ''}>سيارة</option><option value="phone" ${d.type === 'phone' ? 'selected' : ''}>موبايل</option></select></label>
+        <label>الاسم<input name="name" required value="${esc(d.name || '')}" placeholder="تويوتا لاند كروزر"></label>
+        <label>الماركة<input name="brand" value="${esc(d.brand || '')}"></label>
+        <label>سنة الصنع<input name="year" type="number" value="${esc(d.year || '')}"></label>
+        <label>العداد / السعة<input name="mileage" value="${esc(d.mileage || '')}" placeholder="60,000 كم"></label>
+        <label>الفئة / الإصدار<input name="trim" value="${esc(d.trim || '')}" placeholder="GX.R"></label>
+        <label>المدينة<input name="city" value="${esc(d.city || '')}"></label>
+        <label>شارة على الصورة<input name="badge" value="${esc(d.badge || '')}" placeholder="ضمان الوكالة"></label>
+        <label>السعر (${esc(settings.currency)})<input name="price" type="number" step="0.01" required value="${esc(d.price || '')}"></label>
+        <label>السعر قبل الخصم (اختياري)<input name="old_price" type="number" step="0.01" value="${esc(d.old_price || '')}"></label>
+        <label>الحالة<select name="status"><option value="active">معروض</option><option value="hidden">مخفي</option><option value="sold">مباع</option></select></label>
+        <label>ترتيب العرض<input name="sort" type="number" value="${esc(d.sort || 0)}"></label>
+        <label class="check"><input type="checkbox" name="featured" ${d.featured ? 'checked' : ''}> منتج مميز (يظهر في الأعلى)</label>
+        <label class="check"><input type="checkbox" name="installment_allowed" ${d.installment_allowed ? 'checked' : ''}> متاح بالأقساط</label>
+        <label class="full">الوصف<textarea name="description">${esc(d.description || '')}</textarea></label>
+        <div class="full"><b>الصور</b> <small class="muted">(الأولى هي الرئيسية)</small><div class="images" id="imgs" style="margin-top:8px"></div>
+          <div class="toolbar" style="margin-top:8px"><input id="imgUrl" placeholder="أو الصق رابط صورة https://"><button type="button" class="btn sm" id="addUrl">إضافة الرابط</button></div></div>
+        <div class="full"><b>المواصفات</b><div id="specs" style="margin-top:8px"></div><button type="button" class="btn sm" id="addSpec">+ مواصفة</button></div>
+      </form>
+      <div class="foot"><button class="btn primary" id="save">حفظ</button><button class="btn" data-close>إلغاء</button></div>`, (m, close) => {
+      $('[name=status]', m).value = d.status;
+      const paintImgs = () => {
+        $('#imgs', m).innerHTML = images.map((u, i) => `<div class="im"><img src="${esc(safeUrl(u))}" alt=""><button type="button" data-rm="${i}" aria-label="حذف">✕</button>${i ? `<button type="button" class="mv" data-first="${i}" aria-label="اجعلها الرئيسية">★</button>` : ''}</div>`).join('') + '<div class="upload" id="up">+ رفع صور</div>';
+        m.querySelectorAll('[data-rm]').forEach((b) => b.onclick = () => { images.splice(Number(b.dataset.rm), 1); paintImgs(); });
+        m.querySelectorAll('[data-first]').forEach((b) => b.onclick = () => { const [x] = images.splice(Number(b.dataset.first), 1); images.unshift(x); paintImgs(); });
+        $('#up', m).onclick = async () => {
+          const files = await pickFiles(true);
+          for (const f of files) { $('#up', m).textContent = 'جارٍ الرفع…'; try { images.push(await uploadImage(f)); } catch (e) { toast(e.message); } }
+          paintImgs();
+        };
+      };
+      const paintSpecs = () => {
+        $('#specs', m).innerHTML = specs.map((s, i) => `<div class="spec-row"><input data-sk="${i}" value="${esc(s.k)}" placeholder="الخاصية (مثل: المحرك)"><input data-sv="${i}" value="${esc(s.v)}" placeholder="القيمة"><button type="button" class="btn sm danger" data-sr="${i}">✕</button></div>`).join('');
+        m.querySelectorAll('[data-sk]').forEach((el) => el.oninput = () => { specs[el.dataset.sk].k = el.value; });
+        m.querySelectorAll('[data-sv]').forEach((el) => el.oninput = () => { specs[el.dataset.sv].v = el.value; });
+        m.querySelectorAll('[data-sr]').forEach((el) => el.onclick = () => { specs.splice(Number(el.dataset.sr), 1); paintSpecs(); });
+      };
+      $('#addSpec', m).onclick = () => { specs.push({ k: '', v: '' }); paintSpecs(); };
+      $('#addUrl', m).onclick = () => { const u = $('#imgUrl', m).value.trim(); if (!safeUrl(u)) return toast('الرابط يجب أن يبدأ بـ https://'); images.push(u); $('#imgUrl', m).value = ''; paintImgs(); };
+      paintImgs(); paintSpecs();
+      $('#save', m).onclick = async (e) => {
+        const body = { ...formData($('#pf', m)), images, specs };
+        e.target.disabled = true;
+        try { await api('/admin/products' + (p ? '/' + p.id : ''), { method: p ? 'PUT' : 'POST', body }); close(); toast('تم الحفظ'); products(); }
+        catch (err) { toast(err.message); e.target.disabled = false; }
+      };
+    });
+  }
+
+  /* ---------- سلايدر الإعلانات ---------- */
+  async function banners() {
+    const list = await api('/admin/banners');
+    page.innerHTML = `<div class="card muted">الإعلانات تظهر كسلايدر متحرك أعلى الصفحة الرئيسية في التطبيق. عند الضغط على الصورة يُفتح الرابط: رابط خارجي (https://…) أو صفحة داخلية مثل <b dir="ltr">#/p/5</b> لفتح منتج رقم 5. المقاس المثالي للصورة 1600×700.</div>
+      <div class="toolbar"><button class="btn primary" id="add">+ إضافة إعلان</button></div>
+      <div class="tablewrap"><table><thead><tr><th>الصورة</th><th>العنوان</th><th>الرابط</th><th>الترتيب</th><th>الفترة</th><th>النقرات</th><th>الحالة</th><th></th></tr></thead><tbody>
+      ${list.map((b) => `<tr><td>${safeUrl(b.image) ? `<img class="banner-thumb" src="${esc(safeUrl(b.image))}" alt="">` : ''}</td><td>${esc(b.title || '—')}</td><td dir="ltr" style="max-width:220px;overflow:hidden;text-overflow:ellipsis">${esc(b.link || '—')}</td>
+        <td>${b.sort}</td><td><small>${b.starts_at ? new Date(b.starts_at).toLocaleDateString('ar-IQ') : 'الآن'} ← ${b.ends_at ? new Date(b.ends_at).toLocaleDateString('ar-IQ') : 'دائم'}</small></td><td>${b.clicks}</td>
+        <td>${b.active ? '<span class="tag t-green">فعّال</span>' : '<span class="tag t-gray">متوقف</span>'}</td>
+        <td><div class="actions"><button class="btn sm" data-edit="${b.id}">تعديل</button><button class="btn sm danger" data-del="${b.id}">حذف</button></div></td></tr>`).join('') || '<tr><td colspan="8" class="empty">لا توجد إعلانات بعد</td></tr>'}
+      </tbody></table></div>`;
+    $('#add').onclick = () => bannerForm(null);
+    page.querySelectorAll('[data-edit]').forEach((b) => b.onclick = () => bannerForm(list.find((x) => String(x.id) === b.dataset.edit)));
+    page.querySelectorAll('[data-del]').forEach((b) => b.onclick = async () => { if (!confirm('حذف الإعلان؟')) return; await api('/admin/banners/' + b.dataset.del, { method: 'DELETE' }); toast('تم الحذف'); banners(); });
+  }
+  function bannerForm(b) {
+    const d = b || { active: true, sort: 0 };
+    let image = d.image || '';
+    const dt = (v) => (v ? new Date(v).toISOString().slice(0, 16) : '');
+    modal(`<h3>${b ? 'تعديل إعلان' : 'إعلان جديد'}</h3>
+      <div id="bimg"></div>
+      <form class="form" id="bf">
+        <label class="full">عنوان يظهر على الصورة (اختياري)<input name="title" value="${esc(d.title || '')}"></label>
+        <label class="full">الرابط عند الضغط<input name="link" dir="ltr" value="${esc(d.link || '')}" placeholder="https://wa.me/964... أو #/p/5"></label>
+        <label>يبدأ من (اختياري)<input type="datetime-local" name="starts_at" value="${dt(d.starts_at)}"></label>
+        <label>ينتهي في (اختياري)<input type="datetime-local" name="ends_at" value="${dt(d.ends_at)}"></label>
+        <label>الترتيب<input type="number" name="sort" value="${esc(d.sort)}"></label>
+        <label class="check"><input type="checkbox" name="active" ${d.active ? 'checked' : ''}> فعّال</label>
+      </form>
+      <div class="foot"><button class="btn primary" id="save">حفظ</button><button class="btn" data-close>إلغاء</button></div>`, (m, close) => {
+      const paint = () => {
+        $('#bimg', m).innerHTML = `${safeUrl(image) ? `<img src="${esc(safeUrl(image))}" alt="" style="width:100%;aspect-ratio:16/7;object-fit:cover;border-radius:16px;display:block">` : '<div class="upload" style="width:100%;height:160px">لا توجد صورة</div>'}
+          <div class="toolbar" style="margin-top:8px"><button class="btn sm" id="up" type="button">رفع صورة</button><input id="iu" placeholder="أو رابط صورة https://" dir="ltr"><button class="btn sm" id="iuOk" type="button">استخدام الرابط</button></div>`;
+        $('#up', m).onclick = async () => { const [f] = await pickFiles(false); if (!f) return; $('#up', m).textContent = 'جارٍ الرفع…'; try { image = await uploadImage(f); } catch (e) { toast(e.message); } paint(); };
+        $('#iuOk', m).onclick = () => { const u = $('#iu', m).value.trim(); if (!safeUrl(u)) return toast('الرابط يجب أن يبدأ بـ https://'); image = u; paint(); };
+      };
+      paint();
+      $('#save', m).onclick = async (e) => {
+        const f = formData($('#bf', m));
+        const body = { ...f, image, starts_at: f.starts_at ? new Date(f.starts_at).toISOString() : null, ends_at: f.ends_at ? new Date(f.ends_at).toISOString() : null };
+        e.target.disabled = true;
+        try { await api('/admin/banners' + (b ? '/' + b.id : ''), { method: b ? 'PUT' : 'POST', body }); close(); toast('تم الحفظ'); banners(); }
+        catch (err) { toast(err.message); e.target.disabled = false; }
+      };
+    });
+  }
+
+  /* ---------- أكواد الخصم ---------- */
+  async function codes() {
+    const list = await api('/admin/codes');
+    page.innerHTML = `<div class="toolbar"><button class="btn primary" id="add">+ كود خصم جديد</button></div>
+      <div class="tablewrap"><table><thead><tr><th>الكود</th><th>الخصم</th><th>ينطبق على</th><th>الحد الأدنى</th><th>الاستخدام</th><th>لكل مستخدم</th><th>الانتهاء</th><th>الحالة</th><th></th></tr></thead><tbody>
+      ${list.map((c) => `<tr><td><b dir="ltr">${esc(c.code)}</b></td><td>${c.kind === 'percent' ? `${Number(c.value)}%${c.max_discount ? ` (حتى ${money(c.max_discount)})` : ''}` : money(c.value)}</td>
+        <td>${{ all: 'الكل', car: 'السيارات', phone: 'الموبايلات' }[c.applies_to]}</td><td>${c.min_amount ? money(c.min_amount) : '—'}</td><td>${c.used_count}${c.max_uses ? ' / ' + c.max_uses : ''}</td><td>${c.per_user}</td>
+        <td>${c.expires_at ? new Date(c.expires_at).toLocaleDateString('ar-IQ') : 'بدون'}</td><td>${c.active && (!c.expires_at || new Date(c.expires_at) > new Date()) ? '<span class="tag t-green">فعّال</span>' : '<span class="tag t-gray">متوقف</span>'}</td>
+        <td><div class="actions"><button class="btn sm" data-edit="${c.id}">تعديل</button><button class="btn sm danger" data-del="${c.id}">حذف</button></div></td></tr>`).join('') || '<tr><td colspan="9" class="empty">لا توجد أكواد</td></tr>'}
+      </tbody></table></div>`;
+    $('#add').onclick = () => codeForm(null);
+    page.querySelectorAll('[data-edit]').forEach((b) => b.onclick = () => codeForm(list.find((x) => String(x.id) === b.dataset.edit)));
+    page.querySelectorAll('[data-del]').forEach((b) => b.onclick = async () => { if (!confirm('حذف الكود؟ (إذا استُخدم سيتم إيقافه فقط)')) return; await api('/admin/codes/' + b.dataset.del, { method: 'DELETE' }); toast('تم'); codes(); });
+  }
+  function codeForm(c) {
+    const d = c || { kind: 'percent', applies_to: 'all', per_user: 1, active: true };
+    const gen = () => 'Q' + Math.random().toString(36).slice(2, 8).toUpperCase();
+    modal(`<h3>${c ? 'تعديل كود' : 'كود خصم جديد'}</h3>
+      <form class="form" id="cf">
+        <label>الكود<div class="toolbar" style="flex-wrap:nowrap"><input name="code" dir="ltr" required value="${esc(d.code || '')}" style="text-transform:uppercase;min-width:0"><button type="button" class="btn sm" id="gen">توليد</button></div></label>
+        <label>نوع الخصم<select name="kind"><option value="percent">نسبة %</option><option value="fixed">مبلغ ثابت</option></select></label>
+        <label>القيمة<input name="value" type="number" step="0.01" required value="${esc(d.value || '')}"></label>
+        <label>أقصى خصم (للنسبة، اختياري)<input name="max_discount" type="number" step="0.01" value="${esc(d.max_discount || '')}"></label>
+        <label>أقل سعر للمنتج (اختياري)<input name="min_amount" type="number" step="0.01" value="${esc(d.min_amount || '')}"></label>
+        <label>ينطبق على<select name="applies_to"><option value="all">كل المنتجات</option><option value="car">السيارات فقط</option><option value="phone">الموبايلات فقط</option></select></label>
+        <label>عدد الاستخدامات الكلي (فارغ = غير محدود)<input name="max_uses" type="number" value="${esc(d.max_uses || '')}"></label>
+        <label>مرات الاستخدام لكل مستخدم<input name="per_user" type="number" min="1" value="${esc(d.per_user)}"></label>
+        <label>تاريخ الانتهاء (اختياري)<input name="expires_at" type="datetime-local" value="${d.expires_at ? new Date(d.expires_at).toISOString().slice(0, 16) : ''}"></label>
+        <label class="check"><input type="checkbox" name="active" ${d.active ? 'checked' : ''}> فعّال</label>
+      </form><div class="foot"><button class="btn primary" id="save">حفظ</button><button class="btn" data-close>إلغاء</button></div>`, (m, close) => {
+      $('[name=kind]', m).value = d.kind; $('[name=applies_to]', m).value = d.applies_to;
+      $('#gen', m).onclick = () => { $('[name=code]', m).value = gen(); };
+      $('#save', m).onclick = async (e) => {
+        const f = formData($('#cf', m)); f.expires_at = f.expires_at ? new Date(f.expires_at).toISOString() : null;
+        e.target.disabled = true;
+        try { await api('/admin/codes' + (c ? '/' + c.id : ''), { method: c ? 'PUT' : 'POST', body: f }); close(); toast('تم الحفظ'); codes(); }
+        catch (err) { toast(err.message); e.target.disabled = false; }
+      };
+    });
+  }
+
+  /* ---------- المستخدمون والمحفظة ---------- */
+  async function users(q = '') {
+    const list = await api('/admin/users' + (q ? '?q=' + encodeURIComponent(q) : ''));
+    page.innerHTML = `<div class="toolbar"><input id="uq" placeholder="بحث بالاسم أو الهاتف" value="${esc(q)}"><button class="btn" id="us">بحث</button></div>
+      <div class="tablewrap"><table><thead><tr><th>#</th><th>الاسم</th><th>الهاتف</th><th>المدينة</th><th>الرصيد</th><th>الطلبات</th><th>الصلاحية</th><th>الحالة</th><th></th></tr></thead><tbody>
+      ${list.map((u) => `<tr><td>${u.id}</td><td>${esc(u.name)}</td><td dir="ltr">${esc(u.phone)}</td><td>${esc(u.city || '')}</td><td><b>${money(u.balance)}</b></td><td>${u.orders}</td>
+        <td>${u.role === 'admin' ? '<span class="tag t-blue">أدمن</span>' : 'مستخدم'}</td><td>${u.blocked ? '<span class="tag t-red">موقوف</span>' : '<span class="tag t-green">نشط</span>'}</td>
+        <td><div class="actions"><button class="btn sm accent" data-wallet="${u.id}">شحن / خصم</button><button class="btn sm" data-open="${u.id}">التفاصيل</button></div></td></tr>`).join('') || '<tr><td colspan="9" class="empty">لا يوجد مستخدمون</td></tr>'}
+      </tbody></table></div>`;
+    $('#us').onclick = () => users($('#uq').value.trim());
+    $('#uq').onkeydown = (e) => { if (e.key === 'Enter') users(e.target.value.trim()); };
+    page.querySelectorAll('[data-wallet]').forEach((b) => b.onclick = () => walletDialog(list.find((x) => String(x.id) === b.dataset.wallet), () => users(q)));
+    page.querySelectorAll('[data-open]').forEach((b) => b.onclick = () => userDetail(b.dataset.open, () => users(q)));
+  }
+
+  async function walletDialog(u, after) {
+    const { key } = await api('/admin/new-idem');
+    modal(`<h3>محفظة ${esc(u.name)}</h3><div class="muted">الرصيد الحالي: <b>${money(u.balance)}</b></div>
+      <form class="form" id="wf">
+        <label>العملية<select name="action"><option value="topup">شحن رصيد (+)</option><option value="deduct">خصم رصيد (−)</option></select></label>
+        <label>المبلغ (${esc(settings.currency)})<input name="amount" type="number" step="0.01" min="0.01" max="${esc(settings.max_topup)}" required></label>
+        <label class="full">ملاحظة إلزامية (رقم الوصل / طريقة الدفع)<input name="note" required minlength="3"></label>
+        <label class="full">🔒 كلمة مرور الأدمن للتأكيد<input name="password" type="password" required autocomplete="current-password"></label>
+      </form>
+      <div class="muted" style="font-size:13px">كل عملية تُسجَّل باسمك في سجل غير قابل للتعديل، وتُوقَّع رقمياً.</div>
+      <div class="foot"><button class="btn primary" id="ok">تنفيذ</button><button class="btn" data-close>إلغاء</button></div>`, (m, close) => {
+      $('#ok', m).onclick = async (e) => {
+        const f = formData($('#wf', m));
+        if (!(Number(f.amount) > 0)) return toast('أدخل مبلغاً صحيحاً');
+        if (!confirm(`${f.action === 'topup' ? 'شحن' : 'خصم'} ${money(f.amount)} ${f.action === 'topup' ? 'إلى' : 'من'} محفظة ${u.name}؟`)) return;
+        e.target.disabled = true;
+        try { const t = await api(`/admin/users/${u.id}/wallet`, { method: 'POST', body: { ...f, idemKey: key } }); close(); toast(`تم — الرصيد الجديد ${money(t.balance_after)}`); after && after(); }
+        catch (err) { toast(err.message); e.target.disabled = false; }
+      };
+    });
+  }
+
+  async function userDetail(id, after) {
+    const d = await api('/admin/users/' + id); const u = d.user;
+    modal(`<h3>${esc(u.name)} <small class="muted" dir="ltr">${esc(u.phone)}</small></h3>
+      <div class="stats"><div class="card stat dark"><span class="muted">الرصيد</span><b>${money(u.balance)}</b></div><div class="card stat"><span class="muted">الطلبات</span><b>${d.orders.length}</b></div><div class="card stat"><span class="muted">منذ</span><b style="font-size:15px">${new Date(u.created_at).toLocaleDateString('ar-IQ')}</b></div></div>
+      <div class="actions"><button class="btn accent" id="w">شحن / خصم</button><button class="btn" id="blk">${u.blocked ? 'إلغاء الإيقاف' : 'إيقاف الحساب'}</button><button class="btn" id="rp">تعيين كلمة مرور</button><button class="btn" id="role">${u.role === 'admin' ? 'إزالة صلاحية الأدمن' : 'جعله أدمن'}</button></div>
+      <b>سجل المحفظة</b>
+      <div class="tablewrap"><table style="min-width:0"><thead><tr><th>التاريخ</th><th>النوع</th><th>المبلغ</th><th>الرصيد بعدها</th><th>ملاحظة</th><th>بواسطة</th></tr></thead><tbody>
+      ${d.transactions.map((t) => `<tr><td><small>${date(t.created_at)}</small></td><td>${txType[t.type] || t.type}</td><td class="${Number(t.amount) > 0 ? 'ok' : 'err'}">${Number(t.amount) > 0 ? '+' : ''}${money(t.amount)}</td><td>${money(t.balance_after)}</td><td>${esc(t.note || '')}</td><td>${esc(t.admin_name || 'النظام')}</td></tr>`).join('') || '<tr><td colspan="6" class="empty">لا توجد حركات</td></tr>'}
+      </tbody></table></div><div class="foot"><button class="btn" data-close>إغلاق</button></div>`, (m, close) => {
+      $('#w', m).onclick = () => walletDialog(u, () => userDetail(id, after));
+      $('#blk', m).onclick = async () => { await api(`/admin/users/${id}/block`, { method: 'POST', body: {} }).catch((e) => toast(e.message)); close(); after(); };
+      $('#rp', m).onclick = async () => { const pw = prompt('كلمة المرور الجديدة (6 أحرف على الأقل)'); if (!pw) return; try { await api(`/admin/users/${id}/reset-password`, { method: 'POST', body: { newPassword: pw } }); toast('تم التغيير'); } catch (e) { toast(e.message); } };
+      $('#role', m).onclick = async () => { const pw = prompt('أدخل كلمة مرورك كأدمن للتأكيد'); if (!pw) return; try { await api(`/admin/users/${id}/role`, { method: 'POST', body: { role: u.role === 'admin' ? 'user' : 'admin', password: pw } }); toast('تم'); close(); after(); } catch (e) { toast(e.message); } };
+    });
+  }
+
+  /* ---------- الإعدادات والتصميم ---------- */
+  async function settingsPage() {
+    const s = settings = await api('/admin/settings');
+    page.innerHTML = `<form id="sf" class="col" style="display:flex;flex-direction:column;gap:18px">
+      <div class="card"><b>الهوية والتصميم</b><div class="form" style="margin-top:12px">
+        <label>اسم التطبيق<input name="app_name" value="${esc(s.app_name)}"></label>
+        <label>الشعار النصي<input name="tagline" value="${esc(s.tagline)}"></label>
+        <label>اللون الأساسي<input type="color" name="primary_color" value="${esc(s.primary_color)}"></label>
+        <label>لون التمييز<input type="color" name="accent_color" value="${esc(s.accent_color)}"></label>
+        <label class="full">شريط الإعلان النصي في الرئيسية<input name="announcement" value="${esc(s.announcement)}"></label>
+        <div class="full preview" id="pv"></div>
+      </div></div>
+      <div class="card"><b>الأقسام والعملة</b><div class="form" style="margin-top:12px">
+        <label class="check"><input type="checkbox" name="cars_enabled" ${s.cars_enabled ? 'checked' : ''}> قسم السيارات ظاهر</label>
+        <label class="check"><input type="checkbox" name="phones_enabled" ${s.phones_enabled ? 'checked' : ''}> قسم الموبايلات ظاهر</label>
+        <label>العملة<select name="currency"><option value="USD">دولار USD</option><option value="IQD">دينار عراقي IQD</option></select></label>
+        <label>رمز العملة<input name="currency_symbol" value="${esc(s.currency_symbol)}"></label>
+      </div></div>
+      <div class="card"><b>سياسة الأقساط</b><div class="form" style="margin-top:12px">
+        <label>نسبة المرابحة السنوية %<input type="number" step="0.1" name="yearly_rate" value="${esc(s.yearly_rate)}"></label>
+        <label>بدون فوائد حتى (شهر)<input type="number" name="zero_interest_months" value="${esc(s.zero_interest_months)}"></label>
+        <label>خيارات الدفعة الأولى % (مفصولة بفاصلة)<input name="down_options" value="${esc((s.down_options || []).join(','))}" dir="ltr"></label>
+        <label>خيارات المدة بالأشهر<input name="month_options" value="${esc((s.month_options || []).join(','))}" dir="ltr"></label>
+        <label>أقل دفعة أولى %<input type="number" name="min_down_percent" value="${esc(s.min_down_percent)}"></label>
+      </div></div>
+      <div class="card"><b>المحفظة والتواصل</b><div class="form" style="margin-top:12px">
+        <label>رقم واتساب الإدارة (مع رمز الدولة)<input name="whatsapp" dir="ltr" value="${esc(s.whatsapp)}" placeholder="9647xxxxxxxxx"></label>
+        <label>رقم الاتصال<input name="support_phone" dir="ltr" value="${esc(s.support_phone)}"></label>
+        <label>أقصى مبلغ شحن للعملية الواحدة<input type="number" name="max_topup" value="${esc(s.max_topup)}"></label>
+        <label class="full">رسالة الشحن للعملاء<textarea name="topup_message">${esc(s.topup_message)}</textarea></label>
+      </div></div>
+      <div><button class="btn primary" type="submit">حفظ كل الإعدادات</button></div></form>`;
+    $('[name=currency]').value = s.currency;
+    const pv = () => {
+      const f = formData($('#sf'));
+      $('#pv').innerHTML = `<div class="pbar" style="background:${esc(f.primary_color)}"><b>${esc(f.app_name)}</b><span class="pbtn" style="background:${esc(f.accent_color)};color:${esc(f.primary_color)}">اطلب بالأقساط</span></div>
+        <div style="padding:10px 14px;background:#F3F4F6;font-size:13px"><b style="color:${esc(f.accent_color)}">●</b> ${esc(f.announcement)}</div>`;
+    };
+    $('#sf').oninput = pv; pv();
+    $('#sf').onsubmit = async (e) => {
+      e.preventDefault();
+      try { settings = await api('/admin/settings', { method: 'PUT', body: formData(e.target) }); toast('تم حفظ الإعدادات — تظهر في التطبيق فوراً'); start(); }
+      catch (err) { toast(err.message); }
+    };
+  }
+
+  /* ---------- الأمان ---------- */
+  async function security() {
+    page.innerHTML = `<div class="card"><b>🔒 فحص سلامة المحافظ</b><p class="muted">يتحقق أن رصيد كل مستخدم يساوي مجموع حركاته بالضبط، وأن كل حركة موقّعة ولم يُعبث بها في قاعدة البيانات.</p>
+      <button class="btn primary" id="chk">تشغيل الفحص</button><div id="res" style="margin-top:12px"></div></div>
+      <div class="card"><b>آلية الحماية</b><ul class="muted" style="line-height:2;margin:8px 0 0">
+        <li>لا يوجد أي مسار في التطبيق يسمح للعميل بإضافة رصيد؛ الشحن فقط من هذه اللوحة.</li>
+        <li>الشحن يتطلب صلاحية أدمن من قاعدة البيانات + إعادة إدخال كلمة المرور + ملاحظة + سقف أعلى.</li>
+        <li>قاعدة البيانات نفسها ترفض تعديل الرصيد مباشرة (Trigger)، ولا تقبل رصيداً سالباً.</li>
+        <li>سجل الحركات إلحاقي: لا يمكن تعديل أو حذف أي حركة، وكل حركة موقّعة HMAC.</li>
+        <li>الأسعار والخصومات والأقساط تُحسب على الخادم فقط؛ العميل لا يرسل أي مبلغ.</li>
+        <li>قفل الصفوف (FOR UPDATE) يمنع الصرف المزدوج عند الضغط المتكرر، ومفتاح عدم التكرار يمنع تكرار الشحن.</li></ul></div>
+      <div class="card"><b>سجل عمليات الإدارة</b><div class="tablewrap" style="margin-top:10px;border:0"><table><thead><tr><th>التاريخ</th><th>الأدمن</th><th>العملية</th><th>التفاصيل</th><th>IP</th></tr></thead><tbody id="al"></tbody></table></div></div>`;
+    $('#chk').onclick = async () => {
+      $('#res').textContent = 'جارٍ الفحص…';
+      const r = await api('/admin/integrity');
+      $('#res').innerHTML = r.ok ? `<span class="tag t-green">✓ سليم — تم فحص ${r.users} حساب</span>` : `<span class="tag t-red">⚠ ${r.problems.length} مشكلة</span><pre style="white-space:pre-wrap;direction:ltr;text-align:left">${esc(JSON.stringify(r.problems, null, 2))}</pre>`;
+    };
+    const log = await api('/admin/audit');
+    $('#al').innerHTML = log.map((a) => `<tr><td><small>${date(a.created_at)}</small></td><td>${esc(a.admin_name || '')}</td><td><code>${esc(a.action)}</code></td><td><small dir="ltr" style="display:block;text-align:left;max-width:380px;overflow:hidden;text-overflow:ellipsis">${esc(JSON.stringify(a.details))}</small></td><td><small>${esc(a.ip || '')}</small></td></tr>`).join('') || '<tr><td colspan="5" class="empty">لا يوجد سجل</td></tr>';
+  }
+
+  if (token) start(); else showLogin();
+})();

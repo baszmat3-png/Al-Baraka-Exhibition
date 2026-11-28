@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>لوحة التحكم</title>
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/admin.css">
+</head>
+<body>
+<div id="login" class="login" hidden>
+  <form id="loginForm" class="box">
+    <h1>لوحة التحكم</h1>
+    <p class="muted">سجّل الدخول بحساب الأدمن</p>
+    <label>رقم الهاتف<input name="phone" required dir="ltr" autocomplete="username"></label>
+    <label>كلمة المرور<input name="password" type="password" required autocomplete="current-password"></label>
+    <button class="btn primary">دخول</button>
+  </form>
+</div>
+
+<div id="shell" class="shell" hidden>
+  <aside class="side" id="side">
+    <div class="brand"><span class="logo" id="brandLogo">ق</span><div><b id="brandName">قسّطها</b><small>لوحة التحكم</small></div></div>
+    <nav id="menu">
+      <a data-page="dashboard">📊 <span>الرئيسية</span></a>
+      <a data-page="orders">🧾 <span>الطلبات</span><em id="pendingBadge"></em></a>
+      <a data-page="overdue">⏰ <span>الأقساط المتأخرة</span></a>
+      <a data-page="products">🚗 <span>المنتجات</span></a>
+      <a data-page="banners">🖼️ <span>سلايدر الإعلانات</span></a>
+      <a data-page="codes">🏷️ <span>أكواد الخصم</span></a>
+      <a data-page="users">👥 <span>المستخدمون والمحفظة</span></a>
+      <a data-page="settings">🎨 <span>الإعدادات والتصميم</span></a>
+      <a data-page="security">🔒 <span>الأمان والسجل</span></a>
+    </nav>
+    <div class="side-foot"><a href="/" target="_blank">فتح التطبيق ↗</a><button id="logout" class="link">خروج</button></div>
+  </aside>
+  <div class="main">
+    <header class="top"><button class="iconbtn" id="menuBtn" aria-label="القائمة">☰</button><h2 id="pageTitle"></h2><span id="adminName" class="muted"></span></header>
+    <section id="page" class="page"></section>
+  </div>
+</div>
+<div id="modal" class="modal" hidden></div>
+<div id="toast" class="toast" role="status" aria-live="polite"></div>
+<script src="/admin.js"></script>
+</body>
+</html>

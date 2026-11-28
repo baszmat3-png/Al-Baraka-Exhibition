@@ -1,0 +1,32 @@
+services:
+  - type: web
+    name: qassitha
+    runtime: node
+    plan: free
+    region: frankfurt
+    buildCommand: npm install --omit=dev
+    startCommand: node server.js
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: DATABASE_URL
+        fromDatabase:
+          name: qassitha-db
+          property: connectionString
+      - key: JWT_SECRET
+        generateValue: true
+      - key: LEDGER_SECRET
+        generateValue: true
+      - key: ADMIN_PHONE
+        sync: false
+      - key: ADMIN_PASSWORD
+        sync: false
+      - key: SEED_DEMO
+        value: "true"
+
+databases:
+  - name: qassitha-db
+    plan: free
+    region: frankfurt
+    databaseName: qassitha
