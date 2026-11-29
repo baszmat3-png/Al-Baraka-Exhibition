@@ -2,7 +2,7 @@ plugins {
     id 'com.android.application'
 }
 
-def appUrl = project.findProperty('appUrl') ?: 'https://al-baraka-exhibition.onrender.com'
+def appUrl = project.findProperty('appUrl') ?: 'https://qassitha.onrender.com'
 def vCode = (project.findProperty('versionCode') ?: '1').toString().toInteger()
 def vName = (project.findProperty('versionName') ?: '1.0.0').toString()
 // Web client ID من Google Cloud (نفس GOOGLE_CLIENT_ID في Render)
