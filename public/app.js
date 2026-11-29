@@ -94,6 +94,25 @@
     [/^#\/orders\/(\d+)$/, orderDetail], [/^#\/account$/, account], [/^#\/login$/, login], [/^#\/register$/, register],
     [/^#\/(terms|privacy|about)$/, infoPage], [/^#\/sell$/, myListings], [/^#\/sell\/(new|\d+)$/, listingForm]
   ];
+  // حفظ موضع التمرير لكل قائمة: عند الرجوع من صفحة منتج تعود القائمة لنفس المكان بدل البداية
+  try { history.scrollRestoration = 'manual'; } catch (_) { /* قديم */ }
+  const scrollMem = new Map();
+  let scrollKey = '';
+  let restoring = false;
+  window.addEventListener('scroll', () => { if (!restoring && scrollKey && !/^#\/p\//.test(scrollKey)) scrollMem.set(scrollKey, window.scrollY); }, { passive: true });
+  function restoreScroll() {
+    const y = scrollMem.get(scrollKey);
+    if (!y) { requestAnimationFrame(() => { restoring = false; }); return; }
+    restoring = true;
+    let tries = 0;
+    const tick = () => {
+      // ننتظر حتى تُرسم القائمة بطول كافٍ ثم نعود للموضع
+      if (document.documentElement.scrollHeight - window.innerHeight >= y - 4 || tries > 40) { window.scrollTo(0, y); restoring = false; return; }
+      tries++; setTimeout(tick, 50);
+    };
+    tick();
+  }
+
   async function router() {
     let h = location.hash || '#/';
     const isAuth = /^#\/(login|register)$/.test(h);
@@ -107,7 +126,14 @@
     document.querySelectorAll('#tabbar a').forEach((a) => a.classList.toggle('on', a.dataset.tab === tab));
     for (const [re, fn] of routes) {
       const m = h.match(re);
-      if (m) { window.scrollTo(0, 0); try { await fn(...m.slice(1)); } catch (e) { view.innerHTML = `<div class="empty">${esc(e.message)}</div>`; } return; }
+      if (m) {
+        restoring = true;
+        scrollKey = h === '#/' || h === '#' ? '#/:' + state.tab : h;
+        window.scrollTo(0, 0);
+        try { await fn(...m.slice(1)); } catch (e) { view.innerHTML = `<div class="empty">${esc(e.message)}</div>`; }
+        restoreScroll();
+        return;
+      }
     }
     location.hash = '#/';
   }
@@ -140,7 +166,7 @@
       <div id="list"><div class="pad col" style="gap:10px">${'<div class="skel" style="height:134px"></div>'.repeat(4)}</div></div>`;
 
     $('#q').addEventListener('input', debounce((e) => { state.q = e.target.value; loadList(); }, 350));
-    view.querySelectorAll('.seg button').forEach((b) => b.onclick = () => { state.tab = b.dataset.tab; home(); });
+    view.querySelectorAll('.seg button').forEach((b) => b.onclick = () => { state.tab = b.dataset.tab; restoring = true; scrollKey = '#/:' + state.tab; window.scrollTo(0, 0); home().then(restoreScroll); });
     setupSlider();
     loadList();
   }
