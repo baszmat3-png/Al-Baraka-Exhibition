@@ -246,7 +246,8 @@ const searchQuery = (p) => {
 };
 function carMatch(fileTitle, query) {
   const t = ' ' + norm(fileTitle) + ' ';
-  if (BAD.test(t) || CAR_BAD.test(t)) return false;
+  // قائمة الكلمات الممنوعة الخاصة بالسيارات فقط (قائمة الهواتف تمنع «charger» فكانت تستبعد دودج تشارجر)
+  if (CAR_BAD.test(/prado/i.test(query) ? t.replace(/ prado /g, ' ') : t)) return false;
   const q = norm(query.replace(/\(.*?\)/g, '')).split(' ').filter(Boolean);
   for (let i = 0; i < q.length; i++) {
     const k = q[i]; const next = q[i + 1];
@@ -359,7 +360,7 @@ async function fillEmptyFromCommons() {
         const ii = (pg.imageinfo || [])[0];
         if (!ii || !/jpe?g|png|webp/i.test(ii.mime || '') || (ii.width || 0) < 400) return null;
         const t = ' ' + norm(pg.title) + ' ';
-        if (BAD.test(t) || (p.type === 'car' && CAR_BAD.test(t))) return null;
+        if (p.type === 'car' ? CAR_BAD.test(/prado/i.test(q) ? t.replace(/ prado /g, ' ') : t) : BAD.test(t)) return null;
         if (alt) {
           if (!alt[2].every((k) => t.includes(' ' + k + ' '))) return null;
           if (alt[3].some((k) => t.includes(' ' + k + ' '))) return null;
@@ -390,7 +391,7 @@ async function fillEmptyFromCommons() {
             const ii = (pg.imageinfo || [])[0];
             if (!ii || pg.missing !== undefined || (ii.width || 0) < 400) return null;
             const t = ' ' + norm(pg.title) + ' ';
-            if (BAD.test(t) || (p.type === 'car' && CAR_BAD.test(t))) return null;
+            if (p.type === 'car' ? CAR_BAD.test(t) : BAD.test(t)) return null;
             if (art[2] && !art[2].every((w) => t.includes(' ' + w + ' '))) return null;
             const url = String(ii.thumburl || ii.url).replace(/\?utm_[^/]*/g, '');
             if (used.has(fileKey(url))) return null;
