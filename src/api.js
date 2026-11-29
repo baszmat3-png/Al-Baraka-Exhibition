@@ -51,7 +51,7 @@ r.get('/bootstrap', wrap(async (req, res) => {
   const banners = await query(`SELECT id, title, image, link FROM banners
     WHERE active AND (starts_at IS NULL OR starts_at <= now()) AND (ends_at IS NULL OR ends_at >= now())
     ORDER BY sort, id`);
-  res.json({ settings: { ...publicSettings(s), google_client_id: process.env.GOOGLE_CLIENT_ID || '', wa_otp: await wa.otpEnabled(), governorates: GOVERNORATES }, banners: banners.rows });
+  res.json({ settings: { ...publicSettings(s), google_client_id: process.env.GOOGLE_CLIENT_ID || '', maptiler_key: process.env.MAPTILER_KEY || '', wa_otp: await wa.otpEnabled(), governorates: GOVERNORATES }, banners: banners.rows });
 }));
 
 r.post('/banners/:id/click', wrap(async (req, res) => {

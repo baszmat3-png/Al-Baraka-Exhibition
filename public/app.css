@@ -119,3 +119,4 @@ label.field{display:flex;flex-direction:column;gap:6px;font-size:13px;font-weigh
 .ph img,.slide img{background:transparent}
 @keyframes shim{to{background-position:-200% 0}}
 .seg button{font-size:14px;line-height:1.2;padding:0 4px;text-align:center}.seg button svg{width:18px;height:18px;flex-shrink:0}
+.leaflet-container{font-family:inherit;z-index:0}.leaflet-control-attribution{font-size:9px}

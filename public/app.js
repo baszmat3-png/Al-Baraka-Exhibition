@@ -286,9 +286,10 @@
         ${(p.specs || []).length ? `<div class="card pad"><span class="h2">المواصفات</span>${p.specs.filter((x) => x.k !== 'ملاحظة').map((x) => `<div class="kv"><span class="muted">${esc(x.k)}</span><b style="text-align:left">${esc(x.v)}</b></div>`).join('')}
           ${p.specs.some((x) => x.k === 'ملاحظة') ? `<span class="muted small" style="display:block;margin-top:8px">${esc(p.specs.find((x) => x.k === 'ملاحظة').v)}</span>` : ''}</div>` : ''}
         ${p.description ? `<div class="card pad"><span class="h2">الوصف</span><p style="white-space:pre-line;line-height:1.8;margin:8px 0 0">${esc(p.description)}</p></div>` : ''}
-        ${p.lat != null ? `<a class="card pad row between" href="https://www.google.com/maps?q=${p.lat},${p.lng}" target="_blank" rel="noopener" style="gap:10px">
-          <span class="col" style="gap:2px"><b>📍 موقع ${p.type === 'phone' ? 'الهاتف' : 'السيارة'}</b><span class="muted small">${esc(p.city || '')} · موقع تقريبي</span></span>
-          <span class="btn ghost" style="width:auto;height:38px;padding:0 14px">فتح الخريطة</span></a>` : ''}
+        ${p.lat != null ? `<div class="card pad col" style="gap:10px">
+          <div class="row between"><span class="col" style="gap:2px"><b>📍 موقع ${p.type === 'phone' ? 'الهاتف' : 'السيارة'}</b><span class="muted small">${esc(p.city || '')} · موقع تقريبي (ضمن 1 كم)</span></span>
+          <a class="btn ghost" href="https://www.google.com/maps?q=${p.lat},${p.lng}" target="_blank" rel="noopener" style="width:auto;height:38px;padding:0 14px">الاتجاهات</a></div>
+          <div id="pmap" style="height:220px;border-radius:14px;overflow:hidden;background:#EEF1F5"></div></div>` : ''}
         ${p.image_credit ? `<a class="muted" style="font-size:11px;text-align:center;opacity:.6" href="${esc(p.image_credit)}" target="_blank" rel="noopener">الصورة توضيحية · المصدر</a>` : ''}
         ${s.whatsapp ? `<a class="btn ghost" href="https://wa.me/${esc(String(s.whatsapp).replace(/\D/g, ''))}?text=${encodeURIComponent('استفسار عن: ' + p.name)}" target="_blank" rel="noopener">${icon.wa} استفسار عبر واتساب</a>` : ''}
       </div>
@@ -296,6 +297,11 @@
         <button class="btn accent" id="buy" style="flex:1">${p.installment_allowed ? 'اطلب بالأقساط' : 'اشترِ الآن'}</button></div>` : ''}`;
 
     $('#backBtn').onclick = () => (history.length > 1 ? history.back() : (location.hash = '#/'));
+    if (p.lat != null && $('#pmap')) {
+      makeMap($('#pmap'), [p.lat, p.lng], 14, { scrollWheelZoom: false }).then(({ L, map }) => {
+        L.circle([p.lat, p.lng], { radius: 1000, color: '#F59E0B', weight: 2, fillColor: '#F59E0B', fillOpacity: 0.18 }).addTo(map);
+      }).catch(() => { const m = $('#pmap'); if (m) m.remove(); });
+    }
     const gal = $('#gal'); const gc = $('#gc');
     if (gal && gc) gal.addEventListener('scroll', debounce(() => { gc.textContent = `${Math.round(Math.abs(gal.scrollLeft) / gal.clientWidth) + 1} / ${images.length}`; }, 50));
     if (p.status !== 'active') return;
@@ -619,6 +625,35 @@
     };
   }
 
+  /* ---------- الخريطة (Leaflet + MapTiler، وبديلها OpenStreetMap) ---------- */
+  let leafletP = null;
+  function loadLeaflet() {
+    if (window.L) return Promise.resolve(window.L);
+    if (!leafletP) leafletP = new Promise((ok, fail) => {
+      const css = document.createElement('link'); css.rel = 'stylesheet'; css.href = 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.css'; document.head.appendChild(css);
+      const js = document.createElement('script'); js.src = 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.js';
+      js.onload = () => ok(window.L); js.onerror = () => { leafletP = null; fail(new Error('تعذّر تحميل الخريطة')); };
+      document.head.appendChild(js);
+    });
+    return leafletP;
+  }
+  const BAGHDAD = [33.3152, 44.3661];
+  async function makeMap(el, center, zoom, opts = {}) {
+    const L = await loadLeaflet();
+    const map = L.map(el, { zoomControl: true, attributionControl: true, ...opts }).setView(center, zoom);
+    const key = state.settings.maptiler_key;
+    if (key) {
+      L.tileLayer(`https://api.maptiler.com/maps/streets-v2/256/{z}/{x}/{y}.png?key=${encodeURIComponent(key)}`, {
+        maxZoom: 19, attribution: '© MapTiler © OpenStreetMap contributors' }).addTo(map);
+    } else {
+      L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© OpenStreetMap contributors' }).addTo(map);
+    }
+    setTimeout(() => map.invalidateSize(), 200);
+    return { L, map };
+  }
+  const pinIcon = (L) => L.divIcon({ className: '', iconSize: [34, 44], iconAnchor: [17, 42],
+    html: '<svg width="34" height="44" viewBox="0 0 34 44"><path d="M17 1C8.2 1 1 8 1 16.8 1 28.5 17 43 17 43s16-14.5 16-26.2C33 8 25.8 1 17 1z" fill="#F59E0B" stroke="#0B1220" stroke-width="2"/><circle cx="17" cy="17" r="6" fill="#0B1220"/></svg>' });
+
   /* ---------- عروضي: المستخدم يعرض سيارته/هاتفه للبيع ---------- */
   const apprTag = (l) => l.status === 'sold' ? '<span class="tag t-blue">مباع</span>'
     : l.approval === 'pending' ? '<span class="tag t-amber">بانتظار موافقة الإدارة</span>'
@@ -674,8 +709,9 @@
         <label class="col" style="gap:6px"><b class="small">المحافظة</b><select class="input" name="city">${govOptions(l.city || (state.user && state.user.city))}</select></label>
         ${f('price', 'السعر المطلوب ($) *', 'required inputmode="decimal"')}
         <div class="col" style="gap:6px"><b class="small">موقع المعروض *</b>
+          <div id="lmap" style="height:260px;border-radius:16px;overflow:hidden;border:1px solid #E2E8F0;background:#EEF1F5"></div>
           <button type="button" class="btn ghost" id="lgeo">📍 تحديد موقعي الحالي</button>
-          <span class="muted small" id="lgeoTxt"></span>
+          <span class="muted small" id="lgeoTxt">اضغط على الخريطة أو اسحب الدبوس لتحديد المكان بدقة</span>
           <span class="muted small">يظهر للمشترين موقع تقريبي (ضمن 1 كم تقريباً) وليس عنوانك الدقيق.</span></div>
         <label class="col" style="gap:6px"><b class="small">التفاصيل</b><textarea class="input" name="description" rows="5" maxlength="3000" style="height:auto;padding:12px" placeholder="الحالة، الصبغ، الحوادث، الملاحظات...">${esc(l.description || '')}</textarea></label>
         <button class="btn accent" id="lsave">${id === 'new' ? 'إرسال للمراجعة' : 'حفظ وإعادة الإرسال للمراجعة'}</button>
@@ -683,14 +719,29 @@
     $('#backBtn').onclick = () => (location.hash = '#/sell');
     let type = l.type === 'phone' ? 'phone' : 'car';
     let geo = l.lat != null ? { lat: l.lat, lng: l.lng } : null;
-    const showGeo = () => { $('#lgeoTxt').innerHTML = geo ? `✅ تم تحديد الموقع · <a href="https://www.google.com/maps?q=${geo.lat},${geo.lng}" target="_blank" rel="noopener">عرض على الخريطة</a>` : 'لم يُحدَّد بعد'; };
+    let mk = null, mp = null;
+    const setGeo = (lat, lng, pan) => {
+      geo = { lat: +(+lat).toFixed(6), lng: +(+lng).toFixed(6) };
+      if (mp) {
+        if (!mk) { mk = mp.L.marker([geo.lat, geo.lng], { draggable: true, icon: pinIcon(mp.L) }).addTo(mp.map); mk.on('dragend', () => { const p = mk.getLatLng(); setGeo(p.lat, p.lng, false); }); }
+        else mk.setLatLng([geo.lat, geo.lng]);
+        if (pan) mp.map.setView([geo.lat, geo.lng], 16);
+      }
+      showGeo();
+    };
+    const showGeo = () => { $('#lgeoTxt').innerHTML = geo ? '✅ تم تحديد الموقع — يمكنك سحب الدبوس لتعديله' : 'اضغط على الخريطة أو اسحب الدبوس لتحديد المكان بدقة'; };
+    makeMap($('#lmap'), geo ? [geo.lat, geo.lng] : BAGHDAD, geo ? 16 : 11).then((m) => {
+      mp = m;
+      m.map.on('click', (e) => setGeo(e.latlng.lat, e.latlng.lng, false));
+      if (geo) setGeo(geo.lat, geo.lng, false);
+    }).catch(() => { $('#lmap').innerHTML = '<div class="empty small">تعذّر تحميل الخريطة — استخدم زر تحديد موقعي</div>'; });
     showGeo();
     $('#lgeo').onclick = () => {
       if (!navigator.geolocation) { toast('جهازك لا يدعم تحديد الموقع'); return; }
       const b = $('#lgeo'); b.disabled = true; b.textContent = 'جارٍ تحديد الموقع…';
       navigator.geolocation.getCurrentPosition((pos) => {
-        geo = { lat: +pos.coords.latitude.toFixed(6), lng: +pos.coords.longitude.toFixed(6) };
-        b.disabled = false; b.textContent = '📍 إعادة تحديد الموقع'; showGeo();
+        b.disabled = false; b.textContent = '📍 إعادة تحديد موقعي';
+        setGeo(pos.coords.latitude, pos.coords.longitude, true);
       }, (err) => {
         b.disabled = false; b.textContent = '📍 تحديد موقعي الحالي';
         toast(err.code === 1 ? 'اسمح للتطبيق باستخدام الموقع من إعدادات الهاتف' : 'تعذّر تحديد الموقع، فعّل GPS وحاول مجدداً');
