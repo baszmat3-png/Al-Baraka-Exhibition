@@ -13,6 +13,7 @@ import android.view.WindowInsets;
 import android.Manifest;
 import android.content.pm.PackageManager;
 import android.webkit.CookieManager;
+import com.google.firebase.messaging.FirebaseMessaging;
 import android.webkit.GeolocationPermissions;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
@@ -43,6 +44,8 @@ public class MainActivity extends Activity {
 
     private static final int FILE_REQUEST = 1001;
     private static final int LOCATION_REQUEST = 1002;
+    private static final int NOTIF_REQUEST = 1003;
+    private volatile String pushToken = null;
     private GeolocationPermissions.Callback geoCallback;
     private String geoOrigin;
     private WebView web;
@@ -133,11 +136,40 @@ public class MainActivity extends Activity {
             }
         });
 
-        if (savedInstanceState != null) {
+        String openPath = getIntent() != null ? getIntent().getStringExtra("path") : null;
+        if (savedInstanceState != null && openPath == null) {
             web.restoreState(savedInstanceState);
         } else {
-            web.loadUrl(BuildConfig.APP_URL + BuildConfig.START_PATH);
+            web.loadUrl(BuildConfig.APP_URL + (openPath != null && openPath.startsWith("#/") ? "/" + openPath : BuildConfig.START_PATH));
         }
+        setupPush();
+    }
+
+    /** إشعارات Firebase: إذن الإشعارات (Android 13+) ثم جلب الرمز وتسليمه للصفحة لتربطه بالحساب */
+    private void setupPush() {
+        if (!"customer".equals(BuildConfig.FLAVOR)) return;
+        try {
+            PushService.ensureChannel(this);
+            if (android.os.Build.VERSION.SDK_INT >= 33
+                    && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, NOTIF_REQUEST);
+            }
+            pushToken = getSharedPreferences("push", MODE_PRIVATE).getString("token", null);
+            FirebaseMessaging.getInstance().getToken().addOnCompleteListener(task -> {
+                if (task.isSuccessful() && task.getResult() != null) {
+                    pushToken = task.getResult();
+                    getSharedPreferences("push", MODE_PRIVATE).edit().putString("token", pushToken).apply();
+                    runOnUiThread(() -> web.evaluateJavascript("window.onPushToken && window.onPushToken()", null));
+                }
+            });
+        } catch (Exception ignored) { /* Firebase غير مهيأ */ }
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        String path = intent != null ? intent.getStringExtra("path") : null;
+        if (path != null && path.startsWith("#/") && web != null) web.loadUrl(BuildConfig.APP_URL + "/" + path);
     }
 
     /** يُستدعى من صفحة الويب: window.AndroidApp.googleSignIn() */
@@ -145,6 +177,11 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public boolean isGoogleAvailable() {
             return BuildConfig.GOOGLE_WEB_CLIENT_ID != null && !BuildConfig.GOOGLE_WEB_CLIENT_ID.isEmpty();
+        }
+
+        @JavascriptInterface
+        public String pushToken() {
+            return pushToken == null ? "" : pushToken;
         }
 
         @JavascriptInterface

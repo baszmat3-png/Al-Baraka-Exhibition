@@ -336,6 +336,15 @@ r.delete('/my/listings/:id', requireUser, wrap(async (req, res) => {
   res.json({ ok: true });
 }));
 
+// تسجيل رمز إشعارات الهاتف (من تطبيق الأندرويد)
+r.post('/me/push-token', requireUser, wrap(async (req, res) => {
+  const t = String((req.body || {}).token || '').trim();
+  if (!/^[\w:\-.]{20,4096}$/.test(t)) return res.status(400).json({ error: 'رمز غير صالح' });
+  await query(`INSERT INTO push_tokens (token, user_id, platform) VALUES ($1,$2,$3)
+    ON CONFLICT (token) DO UPDATE SET user_id = EXCLUDED.user_id, updated_at = now()`, [t, req.user.id, String((req.body || {}).platform || 'android').slice(0, 20)]);
+  res.json({ ok: true });
+}));
+
 r.post('/auth/logout-all', requireUser, wrap(async (req, res) => {
   await query('UPDATE users SET token_version = token_version + 1 WHERE id = $1', [req.user.id]);
   res.json({ ok: true });

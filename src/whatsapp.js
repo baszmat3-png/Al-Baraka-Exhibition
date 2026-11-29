@@ -99,17 +99,24 @@ async function sendRaw(cfg, phone, message, event = 'manual') {
  * إشعار تلقائي — لا يرمي خطأ أبداً ولا يؤخر العملية الأصلية
  * vars: name, phone, amount, balance, product, order, ...
  */
+const PUSH_PATH = { topup: '#/wallet', deduct: '#/wallet', order_created: '#/orders', order_approved: '#/orders', order_rejected: '#/orders', installment_paid: '#/orders' };
 function notify(event, phone, vars = {}) {
   setImmediate(async () => {
     try {
       const cfg = await waConfig();
-      if (!cfg.wa_enabled || !cfg.wa_api_key || !cfg.wa_events[event]) return;
       const s = cfg._settings;
-      const target = event.startsWith('admin_') ? cfg.wa_admin_phone : phone;
-      if (!target) return;
       const v = { app: s.app_name, ...vars };
       for (const k of ['amount', 'balance', 'monthly', 'remaining']) if (vars[k] !== undefined) v[k] = money(s, vars[k]);
-      await sendRaw(cfg, target, fill(cfg.wa_templates[event], v), event);
+      const text = fill(cfg.wa_templates[event], v);
+      // إشعار على الهاتف (Firebase) — مستقل عن تفعيل واتساب
+      if (!event.startsWith('admin_') && phone) {
+        const lines = text.split('\n').filter((l) => l.trim() && l.trim() !== s.app_name);
+        require('./push').toPhone(phone, EVENT_LABELS[event] || s.app_name, lines.join('\n'), PUSH_PATH[event]).catch(() => {});
+      }
+      if (!cfg.wa_enabled || !cfg.wa_api_key || !cfg.wa_events[event]) return;
+      const target = event.startsWith('admin_') ? cfg.wa_admin_phone : phone;
+      if (!target) return;
+      await sendRaw(cfg, target, text, event);
     } catch (e) {
       console.error('واتساب:', event, e.message);
     }

@@ -98,6 +98,21 @@ r.post('/products/bulk-price', wrap(async (req, res) => {
   res.json({ ok: true, count: rowCount });
 }));
 
+// إشعار عام لكل مستخدمي التطبيق
+r.post('/push/broadcast', wrap(async (req, res) => {
+  const push = require('./push');
+  if (!push.enabled()) throw bad('الإشعارات غير مفعّلة: أضف FIREBASE_SERVICE_ACCOUNT في Render');
+  const title = str((req.body || {}).title, 100), body = str((req.body || {}).body, 500);
+  if (!title || !body) throw bad('اكتب العنوان والنص');
+  const out = await push.broadcast(title, body, '#/');
+  await audit(req, 'push.broadcast', { title, sent: out.sent });
+  res.json(out);
+}));
+r.get('/push/status', wrap(async (req, res) => {
+  const n = (await query('SELECT count(*)::int AS c, count(DISTINCT user_id)::int AS u FROM push_tokens')).rows[0];
+  res.json({ enabled: require('./push').enabled(), devices: n.c, users: n.u });
+}));
+
 // عروض المستخدمين: موافقة / رفض
 async function waSend(phone, msg) {
   const w = require('./whatsapp'); const cfg = await w.waConfig();
@@ -109,6 +124,7 @@ r.post('/products/:id/approve', wrap(async (req, res) => {
   if (!rows.length) throw bad('غير موجود', 404);
   const u = (await query('SELECT name, phone FROM users WHERE id = $1', [rows[0].owner_id])).rows[0];
   if (u && u.phone) waSend(u.phone, `مرحباً ${u.name} 👋\nتمت الموافقة على عرضك «${rows[0].name}» وهو الآن ظاهر في المتجر.`).catch(() => {});
+  require('./push').toUser(rows[0].owner_id, '✅ تمت الموافقة على عرضك', `«${rows[0].name}» ظاهر الآن في معرض المستخدمين`, '#/sell').catch(() => {});
   await audit(req, 'listing.approve', { id: rows[0].id, name: rows[0].name });
   res.json({ ok: true });
 }));
@@ -118,6 +134,7 @@ r.post('/products/:id/reject', wrap(async (req, res) => {
     WHERE id=$1 AND owner_id IS NOT NULL RETURNING id, name, owner_id`, [Number(req.params.id), reason]);
   if (!rows.length) throw bad('غير موجود', 404);
   const u = (await query('SELECT name, phone FROM users WHERE id = $1', [rows[0].owner_id])).rows[0];
+  require('./push').toUser(rows[0].owner_id, 'لم تتم الموافقة على عرضك', `«${rows[0].name}»${reason ? ' — ' + reason : ''}`, '#/sell').catch(() => {});
   if (u && u.phone) waSend(u.phone, `مرحباً ${u.name}\nلم تتم الموافقة على عرضك «${rows[0].name}».${reason ? '\nالسبب: ' + reason : ''}\nيمكنك تعديله وإعادة إرساله من التطبيق.`).catch(() => {});
   await audit(req, 'listing.reject', { id: rows[0].id, reason });
   res.json({ ok: true });

@@ -113,7 +113,20 @@
     tick();
   }
 
+  // إشعارات الهاتف: تطبيق الأندرويد يعطينا رمز FCM فنربطه بحساب المستخدم
+  function registerPush() {
+    try {
+      if (!state.token || !window.AndroidApp || !window.AndroidApp.pushToken) return;
+      const t = window.AndroidApp.pushToken();
+      const mark = t + '|' + state.token.slice(-16);
+      if (!t || localStorage.getItem('pushSent') === mark) return;
+      api('/me/push-token', { method: 'POST', body: { token: t, platform: 'android' } }).then(() => localStorage.setItem('pushSent', mark)).catch(() => {});
+    } catch (_) { /* تجاهل */ }
+  }
+  window.onPushToken = () => registerPush();
+
   async function router() {
+    registerPush();
     let h = location.hash || '#/';
     const isAuth = /^#\/(login|register)$/.test(h);
     // أول ما يفتح التطبيق: واجهة تسجيل الدخول لمن لم يسجّل بعد

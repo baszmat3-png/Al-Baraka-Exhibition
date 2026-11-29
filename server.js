@@ -273,6 +273,7 @@ const PORT = process.env.PORT || 3000;
   await seedDemo();
   app.listen(PORT, () => console.log(`🚀 يعمل على المنفذ ${PORT}`));
   require('./src/whatsapp').startReminderLoop();
+  require('./src/push').startPushLoop();
   // إبقاء السيرفر مستيقظاً على خطة Render المجانية (تنام بعد 15 دقيقة بلا زيارات فيتأخر أول فتح ~دقيقة)
   if (process.env.RENDER_EXTERNAL_URL && process.env.KEEP_AWAKE !== 'off') {
     setInterval(() => { fetch(process.env.RENDER_EXTERNAL_URL + '/health').catch(() => {}); }, 10 * 60 * 1000).unref();

@@ -530,6 +530,9 @@
           <div class="full"><button type="button" class="btn" id="remindNow">إرسال التذكيرات الآن</button></div></div></div>
         <div class="toolbar"><button class="btn primary" type="submit">💾 حفظ وتشغيل</button></div>
       </form>
+      <div class="card" id="pushCard"><b>🔔 إشعارات التطبيق (Firebase)</b><div class="muted" id="pushSt" style="margin:6px 0 10px">…</div>
+        <div class="toolbar"><input id="pT" placeholder="عنوان الإشعار" maxlength="100"><input id="pB" placeholder="نص الإشعار (مثال: عرض جديد على الهواتف!)" maxlength="500" style="flex:2">
+        <button class="btn primary" id="pSend">إرسال للجميع</button></div></div>
       <div class="card"><b>🧪 تجربة الإرسال</b><div class="toolbar" style="margin-top:10px"><input id="tp" dir="ltr" placeholder="07xxxxxxxxx" value="${esc(c.wa_admin_phone || '')}"><button class="btn" id="testBtn">إرسال رسالة تجربة</button></div></div>
       <div class="card"><b>سجل الإرسال</b><div class="tablewrap" style="margin-top:10px;border:0"><table><thead><tr><th>الوقت</th><th>الرقم</th><th>النوع</th><th>الحالة</th><th>الرسالة</th></tr></thead><tbody id="wl"></tbody></table></div></div>`;
     $('#wf').onsubmit = async (e) => {
@@ -538,6 +541,14 @@
       page.querySelectorAll('[data-ev]').forEach((el) => { ev[el.dataset.ev] = el.checked; });
       page.querySelectorAll('[data-tpl]').forEach((el) => { tpl[el.dataset.tpl] = el.value; });
       try { await api('/admin/whatsapp', { method: 'PUT', body: { ...f, wa_events: ev, wa_templates: tpl } }); toast('تم الحفظ والتشغيل'); whatsappPage(); } catch (err) { toast(err.message); }
+    };
+    api('/admin/push/status').then((st) => { $('#pushSt').innerHTML = st.enabled ? `🟢 مفعّلة — ${st.devices} جهاز مسجّل لـ ${st.users} مستخدم. تصل تلقائياً إشعارات الطلبات والمحفظة والأقساط وعروض المستخدمين.` : '⚪ غير مفعّلة — أضف متغير FIREBASE_SERVICE_ACCOUNT في Render (محتوى ملف حساب الخدمة).'; }).catch(() => {});
+    $('#pSend').onclick = async () => {
+      const title = $('#pT').value.trim(), body = $('#pB').value.trim();
+      if (!title || !body) return toast('اكتب العنوان والنص');
+      if (!confirm('إرسال الإشعار لكل مستخدمي التطبيق؟')) return;
+      try { const r = await api('/admin/push/broadcast', { method: 'POST', body: { title, body } }); toast(`أُرسل إلى ${r.sent} جهاز${r.failed ? ` (فشل ${r.failed})` : ''}`); }
+      catch (e) { toast(e.message); }
     };
     $('#testBtn').onclick = async (e) => {
       e.target.disabled = true;

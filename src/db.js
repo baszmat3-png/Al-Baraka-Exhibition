@@ -187,6 +187,14 @@ CREATE TABLE IF NOT EXISTS installments (
 );
 
 ALTER TABLE installments ADD COLUMN IF NOT EXISTS reminded_on DATE;
+ALTER TABLE installments ADD COLUMN IF NOT EXISTS push_reminded_on DATE;
+CREATE TABLE IF NOT EXISTS push_tokens (
+  token      TEXT PRIMARY KEY,
+  user_id    INT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  platform   TEXT,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS push_tokens_user ON push_tokens(user_id);
 ALTER TABLE products ADD COLUMN IF NOT EXISTS image_credit TEXT;
 
 CREATE TABLE IF NOT EXISTS wa_log (

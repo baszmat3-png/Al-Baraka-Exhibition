@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "555706490367",
+    "project_id": "aqsaty-e7b6f",
+    "storage_bucket": "aqsaty-e7b6f.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:555706490367:android:f22076963a3ab50eebdbca",
+        "android_client_info": {
+          "package_name": "com.qassitha.app"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBUueB8TsieU6YUkZtpBlJIMQyuwymK5W0"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- إعدادات Firebase لتطبيق الزبائن (com.qassitha.app) من google-services.json — مشروع aqsaty-e7b6f -->
+<resources>
+    <string name="google_app_id" translatable="false">1:555706490367:android:f22076963a3ab50eebdbca</string>
+    <string name="gcm_defaultSenderId" translatable="false">555706490367</string>
+    <string name="google_api_key" translatable="false">AIzaSyBUueB8TsieU6YUkZtpBlJIMQyuwymK5W0</string>
+    <string name="google_crash_reporting_api_key" translatable="false">AIzaSyBUueB8TsieU6YUkZtpBlJIMQyuwymK5W0</string>
+    <string name="project_id" translatable="false">aqsaty-e7b6f</string>
+    <string name="google_storage_bucket" translatable="false">aqsaty-e7b6f.firebasestorage.app</string>
+</resources>
