@@ -286,6 +286,9 @@
         ${(p.specs || []).length ? `<div class="card pad"><span class="h2">المواصفات</span>${p.specs.filter((x) => x.k !== 'ملاحظة').map((x) => `<div class="kv"><span class="muted">${esc(x.k)}</span><b style="text-align:left">${esc(x.v)}</b></div>`).join('')}
           ${p.specs.some((x) => x.k === 'ملاحظة') ? `<span class="muted small" style="display:block;margin-top:8px">${esc(p.specs.find((x) => x.k === 'ملاحظة').v)}</span>` : ''}</div>` : ''}
         ${p.description ? `<div class="card pad"><span class="h2">الوصف</span><p style="white-space:pre-line;line-height:1.8;margin:8px 0 0">${esc(p.description)}</p></div>` : ''}
+        ${p.lat != null ? `<a class="card pad row between" href="https://www.google.com/maps?q=${p.lat},${p.lng}" target="_blank" rel="noopener" style="gap:10px">
+          <span class="col" style="gap:2px"><b>📍 موقع ${p.type === 'phone' ? 'الهاتف' : 'السيارة'}</b><span class="muted small">${esc(p.city || '')} · موقع تقريبي</span></span>
+          <span class="btn ghost" style="width:auto;height:38px;padding:0 14px">فتح الخريطة</span></a>` : ''}
         ${p.image_credit ? `<a class="muted" style="font-size:11px;text-align:center;opacity:.6" href="${esc(p.image_credit)}" target="_blank" rel="noopener">الصورة توضيحية · المصدر</a>` : ''}
         ${s.whatsapp ? `<a class="btn ghost" href="https://wa.me/${esc(String(s.whatsapp).replace(/\D/g, ''))}?text=${encodeURIComponent('استفسار عن: ' + p.name)}" target="_blank" rel="noopener">${icon.wa} استفسار عبر واتساب</a>` : ''}
       </div>
@@ -670,11 +673,29 @@
         <div class="row" style="gap:10px"><span id="mileWrap" style="flex:1">${f('mileage', l.type === 'phone' ? 'السعة' : 'العداد (كم)', 'maxlength="40"')}</span>${f('trim', l.type === 'phone' ? 'اللون / الحالة' : 'الفئة / المواصفة', 'maxlength="40"')}</div>
         <label class="col" style="gap:6px"><b class="small">المحافظة</b><select class="input" name="city">${govOptions(l.city || (state.user && state.user.city))}</select></label>
         ${f('price', 'السعر المطلوب ($) *', 'required inputmode="decimal"')}
+        <div class="col" style="gap:6px"><b class="small">موقع المعروض *</b>
+          <button type="button" class="btn ghost" id="lgeo">📍 تحديد موقعي الحالي</button>
+          <span class="muted small" id="lgeoTxt"></span>
+          <span class="muted small">يظهر للمشترين موقع تقريبي (ضمن 1 كم تقريباً) وليس عنوانك الدقيق.</span></div>
         <label class="col" style="gap:6px"><b class="small">التفاصيل</b><textarea class="input" name="description" rows="5" maxlength="3000" style="height:auto;padding:12px" placeholder="الحالة، الصبغ، الحوادث، الملاحظات...">${esc(l.description || '')}</textarea></label>
         <button class="btn accent" id="lsave">${id === 'new' ? 'إرسال للمراجعة' : 'حفظ وإعادة الإرسال للمراجعة'}</button>
       </form></div>`;
     $('#backBtn').onclick = () => (location.hash = '#/sell');
     let type = l.type === 'phone' ? 'phone' : 'car';
+    let geo = l.lat != null ? { lat: l.lat, lng: l.lng } : null;
+    const showGeo = () => { $('#lgeoTxt').innerHTML = geo ? `✅ تم تحديد الموقع · <a href="https://www.google.com/maps?q=${geo.lat},${geo.lng}" target="_blank" rel="noopener">عرض على الخريطة</a>` : 'لم يُحدَّد بعد'; };
+    showGeo();
+    $('#lgeo').onclick = () => {
+      if (!navigator.geolocation) { toast('جهازك لا يدعم تحديد الموقع'); return; }
+      const b = $('#lgeo'); b.disabled = true; b.textContent = 'جارٍ تحديد الموقع…';
+      navigator.geolocation.getCurrentPosition((pos) => {
+        geo = { lat: +pos.coords.latitude.toFixed(6), lng: +pos.coords.longitude.toFixed(6) };
+        b.disabled = false; b.textContent = '📍 إعادة تحديد الموقع'; showGeo();
+      }, (err) => {
+        b.disabled = false; b.textContent = '📍 تحديد موقعي الحالي';
+        toast(err.code === 1 ? 'اسمح للتطبيق باستخدام الموقع من إعدادات الهاتف' : 'تعذّر تحديد الموقع، فعّل GPS وحاول مجدداً');
+      }, { enableHighAccuracy: true, timeout: 20000, maximumAge: 60000 });
+    };
     view.querySelectorAll('#ltype button').forEach((b) => b.onclick = () => {
       type = b.dataset.t; view.querySelectorAll('#ltype button').forEach((x) => x.classList.toggle('on', x === b));
       $('#mileWrap b').textContent = type === 'phone' ? 'السعة' : 'العداد (كم)';
@@ -703,7 +724,8 @@
     $('#lf').onsubmit = async (e) => {
       e.preventDefault();
       if (!imgs.length) { toast('أضف صورة واحدة على الأقل'); return; }
-      const body = Object.fromEntries(new FormData(e.target)); body.type = type; body.images = imgs;
+      if (!geo) { toast('حدّد موقع المعروض أولاً'); $('#lgeo').scrollIntoView({ block: 'center' }); return; }
+      const body = Object.fromEntries(new FormData(e.target)); body.type = type; body.images = imgs; body.lat = geo.lat; body.lng = geo.lng;
       const btn = $('#lsave'); btn.disabled = true;
       try {
         await api('/my/listings' + (id === 'new' ? '' : '/' + id), { method: id === 'new' ? 'POST' : 'PUT', body });

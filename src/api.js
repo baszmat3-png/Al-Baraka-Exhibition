@@ -75,7 +75,11 @@ r.get('/products', wrap(async (req, res) => {
 r.get('/products/:id', wrap(async (req, res) => {
   const { rows } = await query(`SELECT p.*, split_part(u.name, ' ', 1) AS seller_name FROM products p LEFT JOIN users u ON u.id = p.owner_id
     WHERE p.id = $1 AND p.status <> 'hidden'`, [Number(req.params.id) || 0]);
-  if (rows[0]) delete rows[0].owner_id;
+  if (rows[0]) {
+    delete rows[0].owner_id;
+    // موقع تقريبي (≈ 1 كم) للزبائن حفاظاً على خصوصية البائع؛ الإدارة ترى الموقع الدقيق
+    if (rows[0].lat != null) { rows[0].lat = Math.round(rows[0].lat * 100) / 100; rows[0].lng = Math.round(rows[0].lng * 100) / 100; }
+  }
   if (!rows.length) return res.status(404).json({ error: 'المنتج غير موجود' });
   res.json(rows[0]);
 }));
@@ -288,11 +292,14 @@ async function listingFields(u, b) {
   const ids = imgs.map((x) => Number(x.slice(5)));
   const own = await query('SELECT count(*)::int AS c FROM images WHERE id = ANY($1::int[]) AND owner_id = $2', [ids, u.id]);
   if (own.rows[0].c !== ids.length) throw bad('صور غير صالحة');
-  return [type, name, s2(b.brand, 60), year, s2(b.mileage, 40), s2(b.trim, 40), s2(b.city, 40), price, s2(b.description, 3000), JSON.stringify(imgs)];
+  // موقع السيارة/الهاتف (يحدده البائع من GPS) — إلزامي للعروض الجديدة
+  const lat = Number(b.lat), lng = Number(b.lng);
+  if (!(Number.isFinite(lat) && Number.isFinite(lng) && Math.abs(lat) <= 90 && Math.abs(lng) <= 180 && (lat || lng))) throw bad('حدّد موقع المعروض على الخريطة');
+  return [type, name, s2(b.brand, 60), year, s2(b.mileage, 40), s2(b.trim, 40), s2(b.city, 40), price, s2(b.description, 3000), JSON.stringify(imgs), lat, lng];
 }
 
 r.get('/my/listings', requireUser, wrap(async (req, res) => {
-  const { rows } = await query(`SELECT id, type, name, brand, year, mileage, trim, city, price, description, images, status, approval, reject_reason, created_at
+  const { rows } = await query(`SELECT id, type, name, brand, year, mileage, trim, city, price, description, images, lat, lng, status, approval, reject_reason, created_at
     FROM products WHERE owner_id = $1 ORDER BY id DESC`, [req.user.id]);
   res.json(rows);
 }));
@@ -302,16 +309,16 @@ r.post('/my/listings', requireUser, actionLimiter, wrap(async (req, res) => {
   if (pend.rows[0].c >= 5) return res.status(400).json({ error: 'لديك 5 عروض بانتظار المراجعة، انتظر موافقة الإدارة' });
   const f = await listingFields(req.user, req.body || {});
   const sp = f[0] === 'car' ? require('./carspecs').carSpecs(f[1], f[3]) : null;
-  const { rows } = await query(`INSERT INTO products (type,name,brand,year,mileage,trim,city,price,description,images,owner_id,approval,status,installment_allowed,sort,specs)
-    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,'pending','hidden',FALSE,0,$12) RETURNING id`, [...f, req.user.id, JSON.stringify(sp || [])]);
+  const { rows } = await query(`INSERT INTO products (type,name,brand,year,mileage,trim,city,price,description,images,lat,lng,owner_id,approval,status,installment_allowed,sort,specs)
+    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,'pending','hidden',FALSE,0,$14) RETURNING id`, [...f, req.user.id, JSON.stringify(sp || [])]);
   try { require('./whatsapp').notify('admin_new_order', null, { order: 'عرض #' + rows[0].id, name: req.user.name, phone: req.user.phone || '', product: f[1], plan: 'عرض للبيع من مستخدم — بانتظار الموافقة', amount: f[7] + '$' }); } catch (_) { /* اختياري */ }
   res.json({ ok: true, id: rows[0].id });
 }));
 
 r.put('/my/listings/:id', requireUser, actionLimiter, wrap(async (req, res) => {
   const f = await listingFields(req.user, req.body || {});
-  const { rowCount } = await query(`UPDATE products SET type=$1,name=$2,brand=$3,year=$4,mileage=$5,trim=$6,city=$7,price=$8,description=$9,images=$10,
-    approval='pending', reject_reason=NULL, status='hidden', updated_at=now() WHERE id=$11 AND owner_id=$12 AND status <> 'sold'`, [...f, Number(req.params.id), req.user.id]);
+  const { rowCount } = await query(`UPDATE products SET type=$1,name=$2,brand=$3,year=$4,mileage=$5,trim=$6,city=$7,price=$8,description=$9,images=$10,lat=$11,lng=$12,
+    approval='pending', reject_reason=NULL, status='hidden', updated_at=now() WHERE id=$13 AND owner_id=$14 AND status <> 'sold'`, [...f, Number(req.params.id), req.user.id]);
   if (!rowCount) return res.status(404).json({ error: 'العرض غير موجود' });
   res.json({ ok: true });
 }));
