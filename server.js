@@ -309,6 +309,11 @@ const PORT = process.env.PORT || 3000;
         await db.query("INSERT INTO settings (key, value) VALUES ('images_unique_v1', 'true') ON CONFLICT DO NOTHING");
         console.log(`🖼️ صور فريدة: استُبدلت ${ur.changed}، وبدون بديل ${ur.cleared}`);
       }
+      // المنتجات التي بقيت بلا صورة: بحث موسّع (يُعاد عند كل تشغيل للمنتجات الفارغة فقط)
+      try {
+        const fe = await require('./src/autoimages').fillEmptyFromCommons();
+        if (fe.done.length || fe.missed.length) console.log('🖼️ صور للفارغة:', fe.done.length ? 'تمت: ' + fe.done.join('، ') : '', fe.missed.length ? '| بدون نتيجة: ' + fe.missed.join('، ') : '');
+      } catch (e) { console.error('صور الفارغة:', e.message); }
       const done = await db.query("SELECT 1 FROM settings WHERE key = 'images_wiki_v3'");
       if (done.rowCount) return;
       const r = await require('./src/autoimages').fillMissingImages();

@@ -314,4 +314,62 @@ async function diversifyImages() {
   return { changed, cleared };
 }
 
-module.exports = { fillMissingImages, titleFor, refreshPhoneImages, scoreFile, modelTokens, diversifyImages, carMatch };
+// ===== المنتجات التي بقيت بلا صورة: بحث موسّع في ويكيميديا كومنز بأسماء بديلة =====
+// [بداية الاسم, [استعلامات البحث], [كلمات يجب أن تظهر في اسم الملف (بعد التطبيع)], [كلمات ممنوعة]]
+const EMPTY_ALT = [
+  ['Honor Magic V2', ['Honor Magic V2', 'HONOR Magic V2 foldable', 'Honor Magic V2 phone'], ['magic', 'v', '2'], ['v 3', 'v 5', 'vs']],
+  ['آيفون 17 برو', ['iPhone 17 Pro', 'iPhone 17 Pro Max', 'Apple iPhone 17 Pro'], ['17', 'pro'], ['air']],
+  ['iPhone 17 Pro', ['iPhone 17 Pro', 'iPhone 17 Pro Max'], ['17', 'pro'], ['air']],
+  ['دونج فينج T5 EVO', ['Forthing T5 EVO', 'Dongfeng T5 EVO', 'Dongfeng Forthing T5', 'Forthing T5'], ['t', '5'], []],
+  ['دودج تشارجر', ['Dodge Charger', 'Dodge Charger SXT', 'Dodge Charger GT', 'Dodge Charger 2021', 'Dodge Charger 2022'], ['charger'], ['daytona', 'police', 'nascar', '1968', '1969', '1970', 'concept']],
+  ['بايك X25', ['BAIC X25', 'BAIC Senova X25', 'Senova X25', 'BAIC Motor X25'], ['x', '25'], ['x 35', 'x 55']],
+  ['Galaxy S25 FE', ['Samsung Galaxy S25 FE', 'Galaxy S25 FE'], ['s', '25', 'fe'], []],
+  ['Honor Magic4 Pro', ['Honor Magic4 Pro', 'Honor Magic 4 Pro'], ['magic', '4', 'pro'], []]
+];
+
+async function fillEmptyFromCommons() {
+  const { rows } = await query("SELECT id, type, name, year FROM products WHERE images = '[]'::jsonb ORDER BY id");
+  const usedRows = (await query("SELECT images FROM products WHERE images <> '[]'::jsonb")).rows;
+  const used = new Set(usedRows.map((r) => fileKey(r.images[0])));
+  const done = [], missed = [];
+  for (const p of rows) {
+    const n = String(p.name || '').trim();
+    const alt = EMPTY_ALT.find(([ar]) => n.toLowerCase().startsWith(ar.toLowerCase()));
+    const queries = alt ? alt[1] : [searchQuery(p)];
+    let pick = null;
+    for (const q of queries) {
+      let cands = [];
+      try {
+        const j = await getJsonRetry('https://commons.wikimedia.org/w/api.php?action=query&format=json&generator=search&gsrnamespace=6&gsrlimit=50'
+          + '&prop=imageinfo&iiprop=url|size|mime&iiurlwidth=500&gsrsearch=' + encodeURIComponent(q + ' filetype:bitmap'));
+        await sleep(900);
+        cands = (j && j.query && Object.values(j.query.pages || {})) || [];
+      } catch (_) { continue; }
+      const ok = cands.map((pg) => {
+        const ii = (pg.imageinfo || [])[0];
+        if (!ii || !/jpe?g|png|webp/i.test(ii.mime || '') || (ii.width || 0) < 400) return null;
+        const t = ' ' + norm(pg.title) + ' ';
+        if (BAD.test(t) || (p.type === 'car' && CAR_BAD.test(t))) return null;
+        if (alt) {
+          if (!alt[2].every((k) => t.includes(' ' + k + ' '))) return null;
+          if (alt[3].some((k) => t.includes(' ' + k + ' '))) return null;
+        } else if (p.type === 'car' ? !carMatch(pg.title, q) : scoreFile(pg.title, modelTokens(q)) < 0) return null;
+        const url = String(ii.thumburl || ii.url).replace(/\?utm_[^/]*/g, '');
+        if (used.has(fileKey(url))) return null;
+        const yrs = (pg.title.match(/\b(19|20)\d{2}\b/g) || []).map(Number);
+        const near = p.year && yrs.length ? Math.min(...yrs.map((v) => Math.abs(v - p.year))) : 6;
+        let s = (/jpe?g/i.test(ii.mime) ? 3 : 0) + (ii.width >= ii.height ? 2 : 0) + Math.max(0, 6 - near) - (pg.index || 0) / 20;
+        return { s, url, credit: ii.descriptionurl };
+      }).filter(Boolean).sort((x, y) => y.s - x.s);
+      if (ok.length) { pick = ok[0]; break; }
+    }
+    if (pick) {
+      used.add(fileKey(pick.url));
+      await query('UPDATE products SET images = $1, image_credit = $2, updated_at = now() WHERE id = $3', [JSON.stringify([pick.url]), pick.credit, p.id]);
+      done.push(n);
+    } else missed.push(n);
+  }
+  return { done, missed };
+}
+
+module.exports = { fillMissingImages, titleFor, refreshPhoneImages, scoreFile, modelTokens, diversifyImages, carMatch, fillEmptyFromCommons };
