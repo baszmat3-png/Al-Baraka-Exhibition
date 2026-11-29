@@ -19,15 +19,18 @@ const actionLimiter = rateLimit({ windowMs: 60 * 1000, max: 30, standardHeaders:
 const normPhone = (p) => String(p || '').replace(/[^\d+]/g, '').replace(/^\+?964/, '0');
 const publicUser = (u) => ({ id: u.id, name: u.name, phone: u.phone, email: u.email, role: u.role, balance: u.balance, city: u.city, avatar: u.avatar || null, is_review: !!u.is_review, phone_verified: !!u.phone_verified, has_password: !!u.password_hash });
 
+// GOOGLE_CLIENT_ID: معرّف واحد أو عدة معرّفات مفصولة بفواصل (الأول لزر الويب، والبقية مقبولة من تطبيق الأندرويد)
+const googleClientIds = () => String(process.env.GOOGLE_CLIENT_ID || '').split(',').map((x) => x.trim()).filter(Boolean);
+
 /** التحقق من توكن Google على خوادم Google نفسها (لا نثق بأي بيانات من المتصفح) */
 async function verifyGoogleToken(idToken) {
-  const clientId = process.env.GOOGLE_CLIENT_ID;
-  if (!clientId) { const e = new Error('تسجيل الدخول عبر Google غير مفعّل'); e.status = 400; throw e; }
+  const clientIds = googleClientIds();
+  if (!clientIds.length) { const e = new Error('تسجيل الدخول عبر Google غير مفعّل'); e.status = 400; throw e; }
   const res = await fetch('https://oauth2.googleapis.com/tokeninfo?id_token=' + encodeURIComponent(String(idToken || '')));
   const p = await res.json().catch(() => ({}));
   const bad = (m) => { const e = new Error(m); e.status = 401; return e; };
   if (!res.ok || !p.sub) throw bad('توكن Google غير صالح');
-  if (p.aud !== clientId) throw bad('توكن Google لا يخص هذا التطبيق');
+  if (!clientIds.includes(p.aud)) throw bad('توكن Google لا يخص هذا التطبيق');
   if (!['accounts.google.com', 'https://accounts.google.com'].includes(p.iss)) throw bad('مصدر التوكن غير صحيح');
   if (String(p.email_verified) !== 'true') throw bad('بريد Google غير موثّق');
   if (Number(p.exp) * 1000 < Date.now()) throw bad('انتهت صلاحية التوكن');
@@ -51,7 +54,7 @@ r.get('/bootstrap', wrap(async (req, res) => {
   const banners = await query(`SELECT id, title, image, link FROM banners
     WHERE active AND (starts_at IS NULL OR starts_at <= now()) AND (ends_at IS NULL OR ends_at >= now())
     ORDER BY sort, id`);
-  res.json({ settings: { ...publicSettings(s), google_client_id: process.env.GOOGLE_CLIENT_ID || '', maptiler_key: process.env.MAPTILER_KEY || '', wa_otp: await wa.otpEnabled(), governorates: GOVERNORATES }, banners: banners.rows });
+  res.json({ settings: { ...publicSettings(s), google_client_id: googleClientIds()[0] || '', maptiler_key: process.env.MAPTILER_KEY || '', wa_otp: await wa.otpEnabled(), governorates: GOVERNORATES }, banners: banners.rows });
 }));
 
 r.post('/banners/:id/click', wrap(async (req, res) => {
