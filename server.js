@@ -135,9 +135,29 @@ app.get('/privacy', async (req, res, next) => {
     res.set('Cache-Control', 'no-cache').type('html').send(pageShell(`سياسة الخصوصية — ${name}`, `
       <h1>سياسة الخصوصية</h1><div class="muted">${escH(name)}</div>
       <div class="card p">${escH(txt(s.privacy_text) || '')}</div>
+      <div class="card"><h2 style="margin-top:0">بيانات إضافية</h2>
+      <p><b>الموقع:</b> عند عرض سيارة أو هاتف للبيع نطلب موقعك الدقيق لتحديد مكان المعروض، ويظهر للمشترين موقع تقريبي فقط (ضمن 1 كم). لا نجمع موقعك في أي وقت آخر.</p>
+      <p><b>الإشعارات:</b> نحفظ رمز إشعارات جهازك (Firebase Cloud Messaging) لإرسال تنبيهات الطلبات والأقساط والمحفظة، ويمكنك إيقافها من إعدادات الهاتف.</p>
+      <p><b>الصور:</b> نحفظ صورة حسابك وصور المعروضات التي ترفعها.</p>
+      <p><b>رقم الهوية:</b> قد نطلبه لإتمام عقد التقسيط والتحقق ومنع الاحتيال.</p></div>
       <div class="card"><h2 style="margin-top:0">حذف الحساب والبيانات</h2>
       <p>يمكنك حذف حسابك في أي وقت من داخل التطبيق: <b>حسابي ← شروط الاستخدام ← حذف الحساب</b>، أو من صفحة
       <a href="/delete-account">حذف الحساب</a>.</p></div>`));
+  } catch (e) { next(e); }
+});
+
+app.get('/terms', async (req, res, next) => {
+  try {
+    const s = await getSettings();
+    const name = txt(s.app_name) || 'قسّطها';
+    res.set('Cache-Control', 'no-cache').type('html').send(pageShell(`شروط الاستخدام — ${name}`, `
+      <h1>شروط الاستخدام</h1><div class="muted">${escH(name)}</div>
+      <div class="card p">${escH(txt(s.terms_text) || '')}</div>
+      <div class="card"><h2 style="margin-top:0">عروض المستخدمين (معرض المستخدمين)</h2>
+      <p>يتحمّل صاحب العرض مسؤولية صحة الصور والمعلومات والسعر. يُمنع نشر محتوى مسيء أو مخالف للقانون أو عروض وهمية أو احتيالية.
+      تُراجع الإدارة كل عرض قبل نشره، ويحق لها رفضه أو حذفه. يمكن لأي مستخدم الإبلاغ عن عرض مخالف من زر «الإبلاغ عن هذا العرض»،
+      ويُخفى العرض تلقائياً بعد تكرار البلاغات إلى حين مراجعته. المعرض وسيط عرض فقط في عروض المستخدمين.</p></div>
+      <div class="card"><p style="margin:0"><a href="/privacy">سياسة الخصوصية</a> · <a href="/delete-account">حذف الحساب</a></p></div>`));
   } catch (e) { next(e); }
 });
 
