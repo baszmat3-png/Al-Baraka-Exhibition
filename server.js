@@ -74,6 +74,16 @@ async function fetchWiki(url) {
     return null;
   } finally { release(); }
 }
+async function warmWiki(u) {
+  if (memImg.has(u)) return true;
+  const row = (await db.query('SELECT 1 FROM img_cache WHERE url = $1', [u])).rows[0];
+  if (row) return true;
+  let got = await fetchWiki(u);
+  if (!got && !/\/500px-/.test(u)) got = await fetchWiki(u.replace(/\/\d+px-([^/]+)$/, '/500px-$1'));
+  if (!got) return false;
+  await db.query('INSERT INTO img_cache (url, mime, data) VALUES ($1,$2,$3) ON CONFLICT DO NOTHING', [u, got.mime, got.data]);
+  return true;
+}
 app.get('/wimg', async (req, res, next) => {
   try {
     const u = cleanWiki(req.query.u || '');
@@ -308,6 +318,26 @@ const PORT = process.env.PORT || 3000;
         const ur = await require('./src/autoimages').diversifyImages();
         await db.query("INSERT INTO settings (key, value) VALUES ('images_unique_v1', 'true') ON CONFLICT DO NOTHING");
         console.log(`🖼️ صور فريدة: استُبدلت ${ur.changed}، وبدون بديل ${ur.cleared}`);
+      }
+      // فحص كل صور ويكيميديا: تجهيزها في الكاش (أسرع للزبائن) وإزالة أي صورة لا تُحمَّل لتُستبدل
+      if (!(await db.query("SELECT 1 FROM settings WHERE key = 'images_verified_v1'")).rowCount) {
+        // صور طلب صاحب التطبيق استبدالها
+        await db.query("UPDATE products SET images = '[]'::jsonb, image_credit = NULL WHERE name = ANY($1::text[])", [['آيفون 17 برو']]);
+        const { rows: all } = await db.query("SELECT id, name, images FROM products WHERE images::text LIKE '%upload.wikimedia.org%'");
+        const broken = [];
+        await Promise.all(Array.from({ length: 3 }, async (_, w) => {
+          for (let i = w; i < all.length; i += 3) {
+            const p = all[i];
+            const u = cleanWiki(p.images[0]);
+            const m = u.match(/^(https:\/\/upload\.wikimedia\.org\/wikipedia\/[\w-]+\/thumb\/\w\/\w\w\/([^/]+))\/\d+px-[^/]+$/);
+            if (!m) continue;
+            let ok = true;
+            for (const wdt of [330, 500]) { if (!(await warmWiki(`${m[1]}/${wdt}px-${m[2]}`))) { ok = false; break; } }
+            if (!ok) { broken.push(p.name); await db.query("UPDATE products SET images = '[]'::jsonb, image_credit = NULL WHERE id = $1", [p.id]); }
+          }
+        }));
+        await db.query("INSERT INTO settings (key, value) VALUES ('images_verified_v1', 'true') ON CONFLICT DO NOTHING");
+        console.log(`✅ فحص الصور: ${all.length - broken.length}/${all.length} سليمة`, broken.length ? '| معطوبة أُزيلت: ' + broken.join('، ') : '');
       }
       // المنتجات التي بقيت بلا صورة: بحث موسّع (يُعاد عند كل تشغيل للمنتجات الفارغة فقط)
       try {

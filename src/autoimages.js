@@ -327,6 +327,16 @@ const EMPTY_ALT = [
   ['Honor Magic4 Pro', ['Honor Magic4 Pro', 'Honor Magic 4 Pro'], ['magic', '4', 'pro'], []]
 ];
 
+// مقالات ويكيبيديا للبحث في صورها [بداية الاسم, [عناوين], [كلمات لازمة في اسم الملف أو null]]
+const ARTICLES = [
+  ['دودج تشارجر', ['Dodge Charger (LD)', 'Dodge Charger (LX)', 'Dodge Charger'], ['charger']],
+  ['Galaxy S25 FE', ['Samsung Galaxy S25 FE', 'Samsung Galaxy S25'], ['s', '25']],
+  ['Honor Magic4 Pro', ['Honor Magic4', 'Honor Magic4 Pro'], ['magic']],
+  ['Honor Magic V2', ['Honor Magic V2'], ['magic']],
+  ['آيفون 17 برو', ['iPhone 17 Pro'], null],
+  ['iPhone 17 Pro', ['iPhone 17 Pro'], null]
+];
+
 async function fillEmptyFromCommons() {
   const { rows } = await query("SELECT id, type, name, year FROM products WHERE images = '[]'::jsonb ORDER BY id");
   const usedRows = (await query("SELECT images FROM products WHERE images <> '[]'::jsonb")).rows;
@@ -362,6 +372,33 @@ async function fillEmptyFromCommons() {
         return { s, url, credit: ii.descriptionurl };
       }).filter(Boolean).sort((x, y) => y.s - x.s);
       if (ok.length) { pick = ok[0]; break; }
+    }
+    if (!pick) {
+      // بديل أخير: صور المقالة نفسها في ويكيبيديا (المستضافة في كومنز فقط = مرخّصة)
+      const art = ARTICLES.find(([ar]) => n.toLowerCase().startsWith(ar.toLowerCase()));
+      for (const title of art ? art[1] : []) {
+        try {
+          const j = await getJsonRetry('https://en.wikipedia.org/w/api.php?action=query&format=json&prop=images&imlimit=50&titles=' + encodeURIComponent(title));
+          await sleep(700);
+          const files = Object.values((j && j.query && j.query.pages) || {}).flatMap((pg) => (pg.images || []).map((x) => x.title))
+            .filter((f) => /\.(jpe?g|png)$/i.test(f) && !/logo|icon|flag|map|symbol|commons-|wiki|edit|question|ambox|portal/i.test(f));
+          if (!files.length) continue;
+          const k = await getJsonRetry('https://commons.wikimedia.org/w/api.php?action=query&format=json&prop=imageinfo&iiprop=url|size|mime&iiurlwidth=500&titles='
+            + encodeURIComponent(files.slice(0, 40).join('|')));
+          await sleep(700);
+          const opts = Object.values((k && k.query && k.query.pages) || {}).map((pg) => {
+            const ii = (pg.imageinfo || [])[0];
+            if (!ii || pg.missing !== undefined || (ii.width || 0) < 400) return null;
+            const t = ' ' + norm(pg.title) + ' ';
+            if (BAD.test(t) || (p.type === 'car' && CAR_BAD.test(t))) return null;
+            if (art[2] && !art[2].every((w) => t.includes(' ' + w + ' '))) return null;
+            const url = String(ii.thumburl || ii.url).replace(/\?utm_[^/]*/g, '');
+            if (used.has(fileKey(url))) return null;
+            return { s: (/jpe?g/i.test(ii.mime) ? 2 : 0) + (ii.width >= ii.height ? 1 : 0), url, credit: ii.descriptionurl };
+          }).filter(Boolean).sort((x, y) => y.s - x.s);
+          if (opts.length) { pick = opts[0]; break; }
+        } catch (_) { /* التالي */ }
+      }
     }
     if (pick) {
       used.add(fileKey(pick.url));
