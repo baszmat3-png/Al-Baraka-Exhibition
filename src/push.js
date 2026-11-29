@@ -84,6 +84,7 @@ async function dueReminders() {
 function startPushLoop() {
   if (!enabled()) { console.log('🔕 الإشعارات غير مفعّلة (أضف FIREBASE_SERVICE_ACCOUNT)'); return; }
   console.log('🔔 الإشعارات مفعّلة:', sa.project_id);
+  accessToken().then(() => console.log('✅ اتصال Firebase سليم')).catch((e) => console.error('❌ مفتاح Firebase:', e.message));
   const run = () => dueReminders().catch((e) => console.error('تذكير الإشعارات:', e.message));
   setTimeout(run, 90 * 1000);
   setInterval(run, 3 * 60 * 60 * 1000);
