@@ -60,7 +60,10 @@ function productFields(b) {
 }
 
 r.get('/products', wrap(async (req, res) => {
-  const { rows } = await query(`SELECT p.*, u.name AS owner_name, u.phone AS owner_phone FROM products p LEFT JOIN users u ON u.id = p.owner_id
+  const { rows } = await query(`SELECT p.*, u.name AS owner_name, u.phone AS owner_phone,
+    (SELECT count(*)::int FROM product_reports r WHERE r.product_id = p.id) AS reports,
+    (SELECT string_agg(r.reason, ' | ' ORDER BY r.id DESC) FROM product_reports r WHERE r.product_id = p.id) AS report_reasons
+    FROM products p LEFT JOIN users u ON u.id = p.owner_id
     ORDER BY (p.approval = 'pending') DESC NULLS LAST, p.sort, p.id DESC`);
   res.json(rows);
 }));
@@ -122,6 +125,7 @@ r.post('/products/:id/approve', wrap(async (req, res) => {
   const { rows } = await query(`UPDATE products SET approval='approved', reject_reason=NULL, status='active', updated_at=now()
     WHERE id=$1 AND owner_id IS NOT NULL RETURNING id, name, owner_id`, [Number(req.params.id)]);
   if (!rows.length) throw bad('غير موجود', 404);
+  await query('DELETE FROM product_reports WHERE product_id = $1', [rows[0].id]);
   const u = (await query('SELECT name, phone FROM users WHERE id = $1', [rows[0].owner_id])).rows[0];
   if (u && u.phone) waSend(u.phone, `مرحباً ${u.name} 👋\nتمت الموافقة على عرضك «${rows[0].name}» وهو الآن ظاهر في المتجر.`).catch(() => {});
   require('./push').toUser(rows[0].owner_id, '✅ تمت الموافقة على عرضك', `«${rows[0].name}» ظاهر الآن في معرض المستخدمين`, '#/sell').catch(() => {});

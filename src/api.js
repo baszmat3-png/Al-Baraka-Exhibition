@@ -345,6 +345,20 @@ r.post('/me/push-token', requireUser, wrap(async (req, res) => {
   res.json({ ok: true });
 }));
 
+// الإبلاغ عن عرض مستخدم (سياسة Google Play للمحتوى الذي ينشئه المستخدمون) — يُخفى تلقائياً بعد 3 بلاغات حتى تراجعه الإدارة
+r.post('/products/:id/report', requireUser, actionLimiter, wrap(async (req, res) => {
+  const id = Number(req.params.id);
+  const reason = String((req.body || {}).reason || '').trim().slice(0, 300);
+  if (reason.length < 3) return res.status(400).json({ error: 'اكتب سبب البلاغ' });
+  const p = (await query('SELECT id, owner_id FROM products WHERE id = $1', [id])).rows[0];
+  if (!p || !p.owner_id) return res.status(404).json({ error: 'العرض غير موجود' });
+  if (p.owner_id === req.user.id) return res.status(400).json({ error: 'لا يمكنك الإبلاغ عن عرضك' });
+  await query('INSERT INTO product_reports (product_id, user_id, reason) VALUES ($1,$2,$3) ON CONFLICT (product_id, user_id) DO UPDATE SET reason = EXCLUDED.reason, created_at = now()', [id, req.user.id, reason]);
+  const n = (await query('SELECT count(*)::int AS c FROM product_reports WHERE product_id = $1', [id])).rows[0].c;
+  if (n >= 3) await query("UPDATE products SET status = 'hidden', approval = 'pending', updated_at = now() WHERE id = $1 AND approval = 'approved'", [id]);
+  res.json({ ok: true });
+}));
+
 r.post('/auth/logout-all', requireUser, wrap(async (req, res) => {
   await query('UPDATE users SET token_version = token_version + 1 WHERE id = $1', [req.user.id]);
   res.json({ ok: true });

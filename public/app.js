@@ -303,6 +303,7 @@
           <div class="row between"><span class="col" style="gap:2px"><b>📍 موقع ${p.type === 'phone' ? 'الهاتف' : 'السيارة'}</b><span class="muted small">${esc(p.city || '')} · موقع تقريبي (ضمن 1 كم)</span></span>
           <a class="btn ghost" href="https://www.google.com/maps?q=${p.lat},${p.lng}" target="_blank" rel="noopener" style="width:auto;height:38px;padding:0 14px">الاتجاهات</a></div>
           <div id="pmap" style="height:220px;border-radius:14px;overflow:hidden;background:#EEF1F5"></div></div>` : ''}
+        ${p.seller_name ? `<button class="btn ghost" id="reportBtn" style="height:40px;color:#B91C1C">🚩 الإبلاغ عن هذا العرض</button>` : ''}
         ${p.image_credit ? `<a class="muted" style="font-size:11px;text-align:center;opacity:.6" href="${esc(p.image_credit)}" target="_blank" rel="noopener">الصورة توضيحية · المصدر</a>` : ''}
         ${s.whatsapp ? `<a class="btn ghost" href="https://wa.me/${esc(String(s.whatsapp).replace(/\D/g, ''))}?text=${encodeURIComponent('استفسار عن: ' + p.name)}" target="_blank" rel="noopener">${icon.wa} استفسار عبر واتساب</a>` : ''}
       </div>
@@ -310,6 +311,17 @@
         <button class="btn accent" id="buy" style="flex:1">${p.installment_allowed ? 'اطلب بالأقساط' : 'اشترِ الآن'}</button></div>` : ''}`;
 
     $('#backBtn').onclick = () => (history.length > 1 ? history.back() : (location.hash = '#/'));
+    const rb = $('#reportBtn');
+    if (rb) rb.onclick = () => sheet(`<span class="h2">الإبلاغ عن العرض</span>
+      <p class="muted" style="margin:0">سيراجع فريقنا البلاغ، ويُخفى العرض إن خالف الشروط.</p>
+      <select class="input" id="rr"><option>محتوى أو صور غير لائقة</option><option>احتيال أو عرض وهمي</option><option>معلومات أو سعر مضلل</option><option>العرض مباع أو غير متوفر</option><option>سبب آخر</option></select>
+      <textarea class="input" id="rt" rows="3" maxlength="250" style="height:auto;padding:12px" placeholder="تفاصيل إضافية (اختياري)"></textarea>
+      <button class="btn" id="rgo" style="background:#DC2626;color:#fff">إرسال البلاغ</button>`, (el, close) => {
+      $('#rgo', el).onclick = async () => {
+        const reason = $('#rr', el).value + ($('#rt', el).value.trim() ? ' — ' + $('#rt', el).value.trim() : '');
+        try { await api(`/products/${p.id}/report`, { method: 'POST', body: { reason } }); close(); toast('شكراً، وصل بلاغك للإدارة'); } catch (e) { toast(e.message); }
+      };
+    });
     if (p.lat != null && $('#pmap')) {
       makeMap($('#pmap'), [p.lat, p.lng], 14, { scrollWheelZoom: false }).then(({ L, map }) => {
         L.circle([p.lat, p.lng], { radius: 1000, color: '#F59E0B', weight: 2, fillColor: '#F59E0B', fillOpacity: 0.18 }).addTo(map);

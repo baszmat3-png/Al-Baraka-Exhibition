@@ -195,6 +195,14 @@ CREATE TABLE IF NOT EXISTS push_tokens (
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS push_tokens_user ON push_tokens(user_id);
+CREATE TABLE IF NOT EXISTS product_reports (
+  id         SERIAL PRIMARY KEY,
+  product_id INT NOT NULL REFERENCES products(id) ON DELETE CASCADE,
+  user_id    INT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  reason     TEXT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  UNIQUE (product_id, user_id)
+);
 ALTER TABLE products ADD COLUMN IF NOT EXISTS image_credit TEXT;
 
 CREATE TABLE IF NOT EXISTS wa_log (
