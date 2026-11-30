@@ -40,6 +40,14 @@ const MAP = [
   ['هوندا سيفيك', 'Honda Civic'], ['جيتور T2', 'Jetour Traveller'], ['جيتور داشينج', 'Jetour Dashing'],
   ['سوئيست S09', 'Soueast S09'], ['بايك X25', 'BAIC Senova X25'], ['GWM دير', 'Great Wall Deer'],
   ['رينو فلوينس', 'Renault Fluence'], ['بيجو 405', 'Peugeot 405'], ['سايبا 131', 'SAIPA 131'],
+  ['تويوتا كورولا كروس', 'Toyota Corolla Cross'], ['تويوتا سيكويا', 'Toyota Sequoia'], ['تويوتا تندرا', 'Toyota Tundra'],
+  ['بي ام دبليو الفئة 3', 'BMW 3 Series'], ['بي ام دبليو X1', 'BMW X1'], ['بي ام دبليو X3', 'BMW X3'],
+  ['مرسيدس بنز GLC', 'Mercedes-Benz GLC'], ['مرسيدس بنز CLA', 'Mercedes-Benz CLA'], ['جنسس G90', 'Genesis G90'],
+  ['دودج افنجر', 'Dodge Avenger'], ['كيا سول', 'Kia Soul'], ['كيا K4', 'Kia K4'], ['كيا ستينغر', 'Kia Stinger'],
+  ['هيونداي باليسيد', 'Hyundai Palisade'], ['هيونداي سانتافي', 'Hyundai Santa Fe'], ['نيسان باثفايندر', 'Nissan Pathfinder'],
+  ['هوندا أكورد', 'Honda Accord'], ['فورد ادج', 'Ford Edge'], ['فورد إكسبيديشن', 'Ford Expedition'], ['لكزس ES', 'Lexus ES'],
+  ['لاند روفر رانج روفر فيلار', 'Range Rover Velar'], ['شيفروليه سلفرادو', 'Chevrolet Silverado'],
+  ['شيفروليه تريل بليزر', 'Chevrolet Trailblazer (2020)'], ['جاكوار إف-بيس', 'Jaguar F-Pace'], ['فولكسفاغن اطلس', 'Volkswagen Atlas'],
   ['آيفون 17 برو', 'iPhone 17 Pro'], ['آيفون 16', 'iPhone 16'], ['سامسونج S25 ألترا', 'Samsung Galaxy S25 Ultra'],
   ['شاومي 15', 'Xiaomi 15']
 ].sort((a, b) => b[0].length - a[0].length);

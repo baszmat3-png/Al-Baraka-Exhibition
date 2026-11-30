@@ -219,7 +219,7 @@ async function seedAdmin() {
 
 // إضافة دفعات المركبات الأولية — كل دفعة مرة واحدة فقط (بعدها تُدار من لوحة التحكم)
 async function seedCatalog() {
-  const batches = [['catalog_v1', './src/catalog'], ['catalog_v2', './src/catalog2']];
+  const batches = [['catalog_v1', './src/catalog'], ['catalog_v2', './src/catalog2'], ['catalog_v3_us', './src/catalog4']];
   for (const [flag, file] of batches) {
     const done = await db.query('SELECT 1 FROM settings WHERE key = $1', [flag]);
     if (done.rowCount) continue;
