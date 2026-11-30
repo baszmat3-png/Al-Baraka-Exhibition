@@ -819,7 +819,7 @@
     view.innerHTML = `<div class="pad col" style="gap:14px">
       <div class="row"><button class="iconbtn" id="backBtn" aria-label="رجوع">${icon.back}</button><span class="h2">${titles[kind]}</span></div>
       ${kind === 'about' ? `<div class="hero" style="align-items:center;text-align:center">
-        <img src="/icon.svg" alt="" style="width:72px;height:72px;border-radius:20px">
+        <img src="/icon-512.png" alt="" style="width:72px;height:72px;border-radius:20px">
         <span class="big" style="font-size:24px">${esc(s.app_name)}</span><span style="color:#CBD5E1">${esc(s.tagline || '')}</span></div>` : ''}
       <div class="card pad"><p style="white-space:pre-line;line-height:1.9;margin:0">${esc(text)}</p></div>
       ${kind === 'about' ? `<div class="card" style="padding:0 16px">
@@ -860,7 +860,7 @@
     const st = state.settings;
     view.innerHTML = `<div class="pad col" style="gap:18px;min-height:100vh;justify-content:center;max-width:420px;margin:0 auto">
       <div class="col" style="align-items:center;gap:10px;text-align:center">
-        <img src="/icon.svg" alt="" style="width:84px;height:84px;border-radius:24px;box-shadow:0 10px 30px rgba(11,18,32,.18)">
+        <img src="/icon-512.png" alt="" style="width:84px;height:84px;border-radius:24px;box-shadow:0 10px 30px rgba(11,18,32,.18)">
         <span class="h1" style="font-size:26px">${esc(st.app_name)}</span>
         <span class="muted">${esc(st.tagline || '')}</span>
       </div>
