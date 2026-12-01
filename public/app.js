@@ -7,6 +7,8 @@
     const im = e.target;
     if (!im || im.tagName !== 'IMG' || im.dataset.fb === '2') return;
     const src = im.getAttribute('src') || '';
+    // فشل وكيل الصور في سيرفرنا (/wimg) ← جرّب الصورة مباشرة من ويكيميديا قبل الصورة الموحدة
+    if (!im.dataset.fb && src.startsWith('/wimg?u=')) { im.dataset.fb = '1'; try { im.src = decodeURIComponent(src.slice(8)); return; } catch (_) { /* تابع */ } }
     const m = src.match(/^(https:\/\/upload\.wikimedia\.org\/wikipedia\/\w+)\/thumb\/(\w\/\w\w\/[^/]+)\/[^/]+$/);
     // فشل المصغّر ← جرّب مصغّراً قياسياً أصغر (وليس الأصل الضخم الذي قد يتجاوز عدة ميغابايت)
     if (m && !im.dataset.fb && !/\/330px-/.test(src)) { im.dataset.fb = '1'; im.src = src.replace(/\/\d+px-([^/]+)$/, '/330px-$1'); return; }
