@@ -69,7 +69,9 @@ async function fetchWiki(url) {
         return { mime: r.headers.get('content-type'), data: Buffer.from(await r.arrayBuffer()) };
       }
       if (r && r.status === 404) return null;
-      await new Promise((ok) => setTimeout(ok, 800 * (i + 1)));
+      // 429 = ويكيميديا تطلب التمهّل: ننتظر المدة التي تطلبها (حتى 30 ثانية) بدل المحاولة السريعة
+      const wait = r && r.status === 429 ? Math.min(30000, (Number(r.headers.get('retry-after')) || 5) * 1000 * (i + 1)) : 800 * (i + 1);
+      await new Promise((ok) => setTimeout(ok, wait));
     }
     return null;
   } finally { release(); }
@@ -365,6 +367,22 @@ const PORT = process.env.PORT || 3000;
         const fe = await require('./src/autoimages').fillEmptyFromCommons();
         if (fe.done.length || fe.missed.length) console.log('🖼️ صور للفارغة:', fe.done.length ? 'تمت: ' + fe.done.join('، ') : '', fe.missed.length ? '| بدون نتيجة: ' + fe.missed.join('، ') : '');
       } catch (e) { console.error('صور الفارغة:', e.message); }
+      // تجهيز كل صور ويكيميديا غير المخزّنة في الكاش ببطء (عند كل تشغيل) حتى لا تظهر «الصورة قريباً» بسبب حظر الطلبات الكثيرة
+      try {
+        const { rows: wp } = await db.query("SELECT id, name, images FROM products WHERE images::text LIKE '%upload.wikimedia.org%' ORDER BY sort, id");
+        let warmed = 0; const failed = [];
+        for (const p of wp) {
+          const m = cleanWiki(p.images[0]).match(/^(https:\/\/upload\.wikimedia\.org\/wikipedia\/[\w-]+\/thumb\/\w\/\w\w\/([^/]+))\/\d+px-[^/]+$/);
+          if (!m) continue;
+          for (const wdt of [330, 500]) {
+            const u = `${m[1]}/${wdt}px-${m[2]}`;
+            if ((await db.query('SELECT 1 FROM img_cache WHERE url = $1', [u])).rowCount) continue;
+            if (await warmWiki(u)) warmed++; else { failed.push(p.name); break; }
+            await new Promise((ok) => setTimeout(ok, 1200));
+          }
+        }
+        if (warmed || failed.length) console.log(`🗂️ كاش الصور: جُهّزت ${warmed}`, failed.length ? '| تعذّر: ' + failed.join('، ') : '');
+      } catch (e) { console.error('كاش الصور:', e.message); }
       const done = await db.query("SELECT 1 FROM settings WHERE key = 'images_wiki_v3'");
       if (done.rowCount) return;
       const r = await require('./src/autoimages').fillMissingImages();
