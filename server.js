@@ -381,6 +381,8 @@ const PORT = process.env.PORT || 3000;
             await new Promise((ok) => setTimeout(ok, 1200));
           }
         }
+        const { rows: diag } = await db.query(`SELECT name, year, images FROM products WHERE type = 'car' AND (images = '[]'::jsonb OR images::text NOT LIKE '%/thumb/%') ORDER BY sort, id`);
+        console.log(`🔎 سيارات بلا صورة مصغّرة: ${diag.length}`, diag.slice(0, 60).map((d) => `${d.name} ${d.year}=${JSON.stringify(d.images).slice(0, 90)}`).join(' ؛ '));
         if (warmed || failed.length) console.log(`🗂️ كاش الصور: جُهّزت ${warmed}`, failed.length ? '| تعذّر: ' + failed.join('، ') : '');
       } catch (e) { console.error('كاش الصور:', e.message); }
       const done = await db.query("SELECT 1 FROM settings WHERE key = 'images_wiki_v3'");
