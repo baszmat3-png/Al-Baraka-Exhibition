@@ -70,8 +70,12 @@ r.get('/products', wrap(async (req, res) => {
   if (type === 'car' || type === 'phone') { params.push(type); where += ` AND type = $${params.length}`; }
   if (featured === '1') where += ' AND featured';
   if (q) { params.push(`%${String(q).slice(0, 60)}%`); where += ` AND (name ILIKE $${params.length} OR brand ILIKE $${params.length} OR city ILIKE $${params.length})`; }
+  // ترقيم صفحات يفرضه السيرفر: 30 افتراضياً وحد أقصى 100 (ترتيب ثابت sort ثم id)
+  const limit = Math.min(100, Math.max(1, Number(req.query.limit) || 30));
+  const offset = Math.min(10000, Math.max(0, Number(req.query.offset) || 0));
+  params.push(limit, offset);
   const { rows } = await query(`SELECT id, type, name, brand, year, mileage, trim, city, price, old_price, images, badge, featured, installment_allowed
-    FROM products WHERE ${where} ORDER BY sort, id DESC LIMIT 200`, params);
+    FROM products WHERE ${where} ORDER BY sort, id DESC LIMIT $${params.length - 1} OFFSET $${params.length}`, params);
   res.json(rows);
 }));
 
@@ -275,6 +279,14 @@ r.post('/account/delete', authLimiter, wrap(async (req, res) => {
 }));
 
 /* ---------- عرض المستخدم لسيارته / هاتفه للبيع (يظهر في المتجر بعد موافقة الإدارة) ---------- */
+// صورة مصغّرة (≈400px) يرفعها التطبيق بعد الصورة الكاملة، تُعرض في القوائم بدل الأصل
+r.post('/me/images/:id/thumb', requireUser, express.raw({ type: ['image/jpeg', 'image/webp'], limit: '300kb' }), wrap(async (req, res) => {
+  if (!Buffer.isBuffer(req.body) || !req.body.length) return res.status(400).json({ error: 'صورة غير صالحة' });
+  const { rowCount } = await query('UPDATE images SET thumb = $1, thumb_mime = $2 WHERE id = $3 AND owner_id = $4 AND thumb IS NULL',
+    [req.body, req.headers['content-type'], Number(req.params.id), req.user.id]);
+  res.json({ ok: rowCount > 0 });
+}));
+
 r.post('/me/images', requireUser, actionLimiter, express.raw({ type: ['image/jpeg', 'image/png', 'image/webp'], limit: '3mb' }), wrap(async (req, res) => {
   if (!Buffer.isBuffer(req.body) || !req.body.length) return res.status(400).json({ error: 'أرسل صورة (jpg/png/webp)' });
   const n = await query("SELECT count(*)::int AS c FROM images WHERE owner_id = $1 AND created_at > now() - interval '1 day'", [req.user.id]);
@@ -303,7 +315,7 @@ async function listingFields(u, b) {
 
 r.get('/my/listings', requireUser, wrap(async (req, res) => {
   const { rows } = await query(`SELECT id, type, name, brand, year, mileage, trim, city, price, description, images, lat, lng, status, approval, reject_reason, created_at
-    FROM products WHERE owner_id = $1 ORDER BY id DESC`, [req.user.id]);
+    FROM products WHERE owner_id = $1 ORDER BY id DESC LIMIT 100`, [req.user.id]);
   res.json(rows);
 }));
 
@@ -413,7 +425,7 @@ r.get('/orders', requireUser, wrap(async (req, res) => {
       (SELECT json_build_object('id', i.id, 'n', i.n, 'due_date', i.due_date, 'amount', i.amount) FROM installments i
          WHERE i.order_id = o.id AND i.paid_at IS NULL ORDER BY i.n LIMIT 1) AS next_installment,
       (SELECT coalesce(sum(i.amount), 0) FROM installments i WHERE i.order_id = o.id AND i.paid_at IS NULL) AS remaining
-    FROM orders o JOIN products p ON p.id = o.product_id WHERE o.user_id = $1 ORDER BY o.id DESC`, [req.user.id]);
+    FROM orders o JOIN products p ON p.id = o.product_id WHERE o.user_id = $1 ORDER BY o.id DESC LIMIT 100`, [req.user.id]);
   res.json(o.rows);
 }));
 

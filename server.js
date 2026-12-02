@@ -34,10 +34,15 @@ app.get('/health', (req, res) => res.json({ ok: true }));
 // الصور المرفوعة من لوحة التحكم (مخزنة في قاعدة البيانات حتى لا تضيع عند إعادة النشر)
 app.get('/img/:id', async (req, res, next) => {
   try {
-    const { rows } = await db.query('SELECT mime, data FROM images WHERE id = $1', [Number(req.params.id) || 0]);
+    // ?w=sm يعرض الصورة المصغّرة (للقوائم) إن وُجدت، وإلا الأصل
+    const sm = req.query.w === 'sm';
+    const { rows } = await db.query(sm
+      ? 'SELECT coalesce(thumb_mime, mime) AS mime, coalesce(thumb, data) AS data, thumb IS NOT NULL AS has_thumb FROM images WHERE id = $1'
+      : 'SELECT mime, data FROM images WHERE id = $1', [Number(req.params.id) || 0]);
     if (!rows.length) return res.status(404).end();
     res.set('Content-Type', rows[0].mime);
-    res.set('Cache-Control', 'public, max-age=31536000, immutable');
+    // الأصل ثابت للأبد؛ المصغّر قد يُضاف بعد ثوانٍ من الرفع فنكاش ساعة فقط إن لم يكن جاهزاً
+    res.set('Cache-Control', sm && !rows[0].has_thumb ? 'public, max-age=3600' : 'public, max-age=31536000, immutable');
     res.send(rows[0].data);
   } catch (e) { next(e); }
 });

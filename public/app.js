@@ -18,7 +18,9 @@
   const view = $('#view');
   const state = { settings: {}, banners: [], token: localStorage.getItem('token') || null, user: null, tab: 'car', q: '' };
   const listCache = new Map();
-  for (const t of ['car', 'phone']) { try { const v = localStorage.getItem('lc:/products?type=' + t); if (v) listCache.set('/products?type=' + t, JSON.parse(v)); } catch (_) { /* تجاهل */ } }
+  for (const t of ['car', 'phone']) {
+    try { localStorage.removeItem('lc:/products?type=' + t); const v = localStorage.getItem('lc2:/products?type=' + t); if (v) listCache.set('/products?type=' + t, JSON.parse(v)); } catch (_) { /* تجاهل */ }
+  }
   // جلب مسبق لصفحة المنتج عند لمس البطاقة (قبل انتهاء النقرة)
   const detailCache = new Map();
   const prefetch = (id) => { if (!detailCache.has(id)) detailCache.set(id, api('/products/' + id).catch((e) => { detailCache.delete(id); throw e; })); return detailCache.get(id); };
@@ -54,7 +56,7 @@
     const m = u.match(/^(https:\/\/upload\.wikimedia\.org\/wikipedia\/[\w-]+\/thumb\/\w\/\w\w\/([^/]+))\/\d+px-[^/]+$/);
     return m ? '/wimg?u=' + encodeURIComponent(`${m[1]}/${w}px-${m[2]}`) : u;
   };
-  const small = (u) => wimg(u, 330);
+  const small = (u) => (/^\/img\/\d+$/.test(String(u || '')) ? u + '?w=sm' : wimg(u, 330));
   let imgN = 0; // أول 4 صور تُحمَّل فوراً بأولوية عالية، والباقي عند الاقتراب منها
   const img = (src, alt, type) => {
     const eager = imgN++ < 4;
@@ -145,7 +147,21 @@
         restoring = true;
         scrollKey = h === '#/' || h === '#' ? '#/:' + state.tab : h;
         window.scrollTo(0, 0);
-        try { await fn(...m.slice(1)); } catch (e) { view.innerHTML = `<div class="empty">${esc(e.message)}</div>`; }
+        // هيكل تحميل (skeleton) بشكل الصفحة إن تأخرت البيانات أكثر من 150ms — لا شاشة فارغة ولا بقاء الصفحة السابقة
+        let done = false;
+        const isProduct = /^#\/p\//.test(h);
+        const startNode = view.firstElementChild;
+        const skelT = setTimeout(() => {
+          if (done || view.firstElementChild !== startNode) return; // الصفحة رسمت هيكلها بنفسها
+          view.innerHTML = isProduct
+            ? `<div class="skel" style="height:300px;border-radius:0"></div><div class="pad col" style="gap:12px"><div class="skel" style="height:28px;width:60%"></div><div class="skel" style="height:18px;width:35%"></div><div class="row" style="gap:10px">${'<div class="skel" style="height:72px;flex:1"></div>'.repeat(3)}</div><div class="skel" style="height:160px"></div></div>`
+            : `<div class="pad col" style="gap:12px"><div class="skel" style="height:30px;width:45%"></div>${'<div class="skel" style="height:96px"></div>'.repeat(4)}</div>`;
+        }, 150);
+        try { await fn(...m.slice(1)); } catch (e) {
+          view.innerHTML = `<div class="empty">${esc(e.message || 'تعذّر التحميل')}<br><button class="btn ghost" id="retryRoute" style="width:auto;margin-top:12px;padding:0 18px">إعادة المحاولة</button></div>`;
+          const rb = $('#retryRoute'); if (rb) rb.onclick = () => router();
+        }
+        done = true; clearTimeout(skelT);
         restoreScroll();
         return;
       }
@@ -207,40 +223,99 @@
     });
   }
 
+  // القوائم تُحمَّل صفحة صفحة (30 منتجاً) مع تحميل تلقائي عند الاقتراب من آخر القائمة
+  const PAGE = 30;
+  const withPage = (key, offset) => key + (key.includes('?') ? '&' : '?') + `limit=${PAGE}&offset=${offset}`;
+  let moreObs = null, moreBusy = false;
+
   async function loadList() {
     const list = $('#list'); if (!list) return;
     const type = state.tab;
     const key = (type === 'users' ? '/products?source=users' : `/products?type=${type}`) + (state.q ? '&q=' + encodeURIComponent(state.q) : '');
     // عرض فوري من الذاكرة ثم تحديث صامت من السيرفر (stale-while-revalidate)
     const cached = listCache.get(key);
-    if (cached) { renderList(list, type, cached); }
-    let items;
-    try { items = await api(key); } catch (e) { if (cached) return; throw e; }
-    const fresh = JSON.stringify(items);
-    if (cached && fresh === JSON.stringify(cached)) return;
-    listCache.set(key, items);
-    if (!state.q) { try { localStorage.setItem('lc:' + key, fresh); } catch (_) { /* ممتلئ */ } }
+    if (cached) renderList(list, type, key, cached);
+    let first, featured;
+    try {
+      // الطلبان مستقلان فيُرسلان معاً (بدون انتظار متسلسل)
+      [first, featured] = await Promise.all([
+        api(withPage(key, 0)),
+        type === 'car' && !state.q ? api('/products?type=car&featured=1&limit=20') : Promise.resolve([])
+      ]);
+    } catch (e) {
+      if (cached) return;
+      if ($('#list')) $('#list').innerHTML = `<div class="empty">تعذّر تحميل المنتجات<br><button class="btn ghost" id="retryList" style="width:auto;margin-top:10px;padding:0 18px">إعادة المحاولة</button></div>`;
+      const rb = $('#retryList'); if (rb) rb.onclick = () => loadList();
+      return;
+    }
+    if (cached && JSON.stringify(cached.items.slice(0, PAGE)) === JSON.stringify(first) && JSON.stringify(cached.featured || []) === JSON.stringify(featured)) return;
+    const st = { items: first, done: first.length < PAGE, featured };
+    listCache.set(key, st);
+    if (!state.q && type !== 'users') { try { localStorage.setItem('lc2:' + key, JSON.stringify(st)); } catch (_) { /* ممتلئ */ } }
     if (!$('#list')) return;
-    renderList($('#list'), type, items);
+    renderList($('#list'), type, key, st);
   }
 
-  function renderList(list, type, items) {
-    imgN = 0;
-    if (!items.length) { list.innerHTML = type === 'users' ? '<div class="empty">لا توجد عروض من المستخدمين بعد — كن أول من يعرض سيارته أو هاتفه</div>' : '<div class="empty">لا توجد منتجات حالياً</div>'; return; }
-    if (type === 'users') {
-      list.innerHTML = `<div class="pad row between" style="padding-bottom:8px"><span class="h2">${state.q ? 'نتائج البحث' : 'معروضات المستخدمين'}</span><span class="muted small">${items.length} عرض</span></div>
-        <div class="col" style="padding:0 18px;gap:10px">${items.map((p) => `
+  async function loadMore(type, key) {
+    const st = listCache.get(key);
+    if (!st || st.done || moreBusy) return;
+    moreBusy = true;
+    const btn = $('#moreBtn'); if (btn) { btn.disabled = true; btn.textContent = 'جارٍ التحميل…'; }
+    try {
+      const more = await api(withPage(key, st.items.length));
+      st.items.push(...more);
+      st.done = more.length < PAGE;
+      const rows = $('#rows');
+      if (rows && state.tab === type) rows.insertAdjacentHTML('beforeend', more.map((p) => rowHtml(type, p)).join(''));
+    } catch (_) { /* زر المحاولة يبقى */ }
+    moreBusy = false;
+    renderMore(type, key);
+  }
+
+  function renderMore(type, key) {
+    const box = $('#moreBox'); if (!box) return;
+    const st = listCache.get(key);
+    if (moreObs) { moreObs.disconnect(); moreObs = null; }
+    if (!st || st.done) { box.innerHTML = ''; return; }
+    box.innerHTML = `<button class="btn ghost" id="moreBtn" style="margin:12px auto 4px;display:block;width:auto;padding:0 22px">عرض المزيد</button>`;
+    $('#moreBtn').onclick = () => loadMore(type, key);
+    if ('IntersectionObserver' in window) {
+      moreObs = new IntersectionObserver((ents) => { if (ents.some((e) => e.isIntersecting)) loadMore(type, key); }, { rootMargin: '600px' });
+      moreObs.observe(box);
+    }
+  }
+
+  function rowHtml(type, p) {
+    const est = p.installment_allowed ? `<span class="mpill">${money(estMonthly(p.price).value)} / شهر</span>` : '<span class="mpill">نقداً</span>';
+    if (type === 'users') return `
           <a class="card lcard" href="#/p/${p.id}"><div class="ph">${img(p.images[0], p.name, p.type)}</div>
           <div class="body"><span class="name">${esc(p.name)}</span>
           <div class="chips"><span class="chip">${p.type === 'phone' ? 'هاتف' : 'سيارة'}</span>${[p.year, p.mileage, p.trim].filter(Boolean).map((c) => `<span class="chip">${esc(c)}</span>`).join('')}</div>
           <div class="row between" style="margin-top:auto;align-items:flex-end"><div class="col" style="gap:0"><span class="price">${money(p.price)}</span>
-          <span class="muted small">${p.city ? icon.pin + ' ' + esc(p.city) : ''}</span></div>${p.installment_allowed ? `<span class="mpill">${money(estMonthly(p.price).value)} / شهر</span>` : '<span class="mpill">نقداً</span>'}</div></div></a>`).join('')}</div>`;
-      return;
-    }
-    const featured = items.filter((p) => p.featured);
-    const est = (p) => p.installment_allowed ? `<span class="mpill">${money(estMonthly(p.price).value)} / شهر</span>` : '<span class="mpill">نقداً</span>';
-    const head = estMonthly(1);
-    if (type === 'car') {
+          <span class="muted small">${p.city ? icon.pin + ' ' + esc(p.city) : ''}</span></div>${est}</div></div></a>`;
+    if (type === 'car') return `
+          <a class="card lcard" href="#/p/${p.id}"><div class="ph">${img(p.images[0], p.name, 'car')}</div>
+          <div class="body"><span class="name">${esc(p.name)}</span>
+          <div class="chips">${[p.year, p.mileage, p.trim].filter(Boolean).map((c) => `<span class="chip">${esc(c)}</span>`).join('')}</div>
+          <div class="row between" style="margin-top:auto;align-items:flex-end"><div class="col" style="gap:0"><span class="price">${money(p.price)}</span>
+          <span class="muted small">${p.city ? icon.pin + ' ' + esc(p.city) : ''}</span></div>${est}</div></div></a>`;
+    return `
+        <a class="card pcard" href="#/p/${p.id}"><div class="ph">${img(p.images[0], p.name, 'phone')}</div>
+        <span class="name" style="font-size:14px">${esc(p.name)}</span><span class="muted small">${esc(p.trim || p.brand || '')}</span>
+        <b>${money(p.price)}</b>${p.installment_allowed ? `<span class="muted small">أو ${money(estMonthly(p.price).value)} / شهر</span>` : ''}</a>`;
+  }
+
+  function renderList(list, type, key, st) {
+    imgN = 0;
+    const items = st.items;
+    if (!items.length) { list.innerHTML = type === 'users' ? '<div class="empty">لا توجد عروض من المستخدمين بعد — كن أول من يعرض سيارته أو هاتفه</div>' : '<div class="empty">لا توجد منتجات حالياً</div>'; return; }
+    const rows = items.map((p) => rowHtml(type, p)).join('');
+    if (type === 'users') {
+      list.innerHTML = `<div class="pad row between" style="padding-bottom:8px"><span class="h2">${state.q ? 'نتائج البحث' : 'معروضات المستخدمين'}</span></div>
+        <div class="col" id="rows" style="padding:0 18px;gap:10px">${rows}</div><div id="moreBox"></div>`;
+    } else if (type === 'car') {
+      const featured = st.featured || [];
+      const head = estMonthly(1);
       list.innerHTML = `
         ${featured.length && !state.q ? `<div class="pad row between" style="padding-bottom:8px"><span class="h2">مميّزة بالأقساط</span></div>
         <div class="hscroll">${featured.map((p) => `
@@ -250,18 +325,11 @@
           <div class="row between" style="align-items:flex-end;margin-top:4px">${p.installment_allowed ? `<div class="col" style="gap:0"><span class="muted small">قسط شهري من</span><b style="font-size:17px">${money(estMonthly(p.price).value)}</b></div>` : '<b>نقداً</b>'}
           <span class="muted">${money(p.price)}</span></div></div></a>`).join('')}</div>` : ''}
         <div class="pad row between" style="padding-bottom:8px"><span class="h2">${state.q ? 'نتائج البحث' : 'أحدث السيارات'}</span><span class="muted small">القسط على ${head.months} شهراً · مقدّم ${head.down}%</span></div>
-        <div class="col" style="padding:0 18px;gap:10px">${items.map((p) => `
-          <a class="card lcard" href="#/p/${p.id}"><div class="ph">${img(p.images[0], p.name, 'car')}</div>
-          <div class="body"><span class="name">${esc(p.name)}</span>
-          <div class="chips">${[p.year, p.mileage, p.trim].filter(Boolean).map((c) => `<span class="chip">${esc(c)}</span>`).join('')}</div>
-          <div class="row between" style="margin-top:auto;align-items:flex-end"><div class="col" style="gap:0"><span class="price">${money(p.price)}</span>
-          <span class="muted small">${p.city ? icon.pin + ' ' + esc(p.city) : ''}</span></div>${est(p)}</div></div></a>`).join('')}</div>`;
+        <div class="col" id="rows" style="padding:0 18px;gap:10px">${rows}</div><div id="moreBox"></div>`;
     } else {
-      list.innerHTML = `<div class="pad" style="padding-top:8px"><div class="grid2">${items.map((p) => `
-        <a class="card pcard" href="#/p/${p.id}"><div class="ph">${img(p.images[0], p.name, 'phone')}</div>
-        <span class="name" style="font-size:14px">${esc(p.name)}</span><span class="muted small">${esc(p.trim || p.brand || '')}</span>
-        <b>${money(p.price)}</b>${p.installment_allowed ? `<span class="muted small">أو ${money(estMonthly(p.price).value)} / شهر</span>` : ''}</a>`).join('')}</div></div>`;
+      list.innerHTML = `<div class="pad" style="padding-top:8px"><div class="grid2" id="rows">${rows}</div></div><div id="moreBox"></div>`;
     }
+    renderMore(type, key);
   }
 
   /* ---------- صفحة المنتج ---------- */
@@ -483,7 +551,11 @@
         const k = Math.min(1, max / Math.max(im.width, im.height));
         const c = document.createElement('canvas'); c.width = Math.round(im.width * k); c.height = Math.round(im.height * k);
         c.getContext('2d').drawImage(im, 0, 0, c.width, c.height); URL.revokeObjectURL(url);
-        c.toBlob((b) => (b ? resolve(b) : reject(new Error('تعذّر قراءة الصورة'))), 'image/jpeg', 0.85);
+        // WebP أصغر بنحو 30% من JPEG؛ إن لم يدعمه المتصفح نرجع لـ JPEG
+        c.toBlob((b) => {
+          if (b && b.type === 'image/webp') return resolve(b);
+          c.toBlob((j) => (j ? resolve(j) : reject(new Error('تعذّر قراءة الصورة'))), 'image/jpeg', 0.85);
+        }, 'image/webp', 0.8);
       };
       im.onerror = () => { URL.revokeObjectURL(url); reject(new Error('الملف ليس صورة صالحة')); };
       im.src = url;
@@ -644,7 +716,7 @@
       try {
         toast('جارٍ رفع الصورة…');
         const blob = await shrinkImage(f);
-        const res = await fetch('/api/me/avatar', { method: 'POST', headers: { 'Content-Type': 'image/jpeg', Authorization: 'Bearer ' + state.token }, body: blob });
+        const res = await fetch('/api/me/avatar', { method: 'POST', headers: { 'Content-Type': blob.type || 'image/jpeg', Authorization: 'Bearer ' + state.token }, body: blob });
         const d = await res.json().catch(() => ({}));
         if (!res.ok) throw new Error(d.error || 'تعذّر رفع الصورة');
         toast('تم تحديث الصورة'); account();
@@ -791,10 +863,12 @@
       for (const file of files) {
         try {
           toast('جارٍ رفع الصورة…');
-          const blob = await shrinkImage(file, 1280);
-          const res = await fetch('/api/me/images', { method: 'POST', headers: { 'Content-Type': 'image/jpeg', Authorization: 'Bearer ' + state.token }, body: blob });
+          const [blob, thumb] = await Promise.all([shrinkImage(file, 1280), shrinkImage(file, 400)]);
+          const res = await fetch('/api/me/images', { method: 'POST', headers: { 'Content-Type': blob.type, Authorization: 'Bearer ' + state.token }, body: blob });
           const d = await res.json().catch(() => ({}));
           if (!res.ok) throw new Error(d.error || 'تعذّر رفع الصورة');
+          // مصغّرة للقوائم (≈400px) — اختيارية
+          fetch(d.url.replace('/img/', '/api/me/images/') + '/thumb', { method: 'POST', headers: { 'Content-Type': thumb.type, Authorization: 'Bearer ' + state.token }, body: thumb }).catch(() => {});
           imgs.push(d.url); paint();
         } catch (err) { toast(err.message); break; }
       }

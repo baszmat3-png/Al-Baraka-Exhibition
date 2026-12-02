@@ -92,6 +92,8 @@ CREATE TABLE IF NOT EXISTS products (
 );
 
 ALTER TABLE images ADD COLUMN IF NOT EXISTS owner_id INT;
+ALTER TABLE images ADD COLUMN IF NOT EXISTS thumb BYTEA;
+ALTER TABLE images ADD COLUMN IF NOT EXISTS thumb_mime TEXT;
 ALTER TABLE products ADD COLUMN IF NOT EXISTS owner_id INT REFERENCES users(id);
 ALTER TABLE products ADD COLUMN IF NOT EXISTS approval TEXT;
 ALTER TABLE products ADD COLUMN IF NOT EXISTS reject_reason TEXT;
@@ -223,6 +225,23 @@ CREATE TABLE IF NOT EXISTS audit_log (
   ip        TEXT,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+-- ⚡ فهارس الأداء: كل مفتاح أجنبي وكل عمود يُفلتر أو يُرتّب به في الاستعلامات الفعلية
+CREATE INDEX IF NOT EXISTS products_list_idx ON products (type, sort, id DESC) WHERE status = 'active';
+CREATE INDEX IF NOT EXISTS products_owner_idx ON products (owner_id, id DESC) WHERE owner_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS products_pending_idx ON products (id) WHERE approval = 'pending';
+CREATE INDEX IF NOT EXISTS orders_user_idx ON orders (user_id, id DESC);
+CREATE INDEX IF NOT EXISTS orders_product_idx ON orders (product_id);
+CREATE INDEX IF NOT EXISTS orders_status_idx ON orders (status, id DESC);
+CREATE INDEX IF NOT EXISTS installments_due_unpaid_idx ON installments (due_date) WHERE paid_at IS NULL;
+CREATE INDEX IF NOT EXISTS discount_red_code_user_idx ON discount_redemptions (code_id, user_id);
+CREATE INDEX IF NOT EXISTS discount_red_order_idx ON discount_redemptions (order_id);
+CREATE INDEX IF NOT EXISTS discount_red_user_idx ON discount_redemptions (user_id);
+CREATE INDEX IF NOT EXISTS images_owner_idx ON images (owner_id, created_at) WHERE owner_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS wallet_tx_admin_idx ON wallet_tx (admin_id) WHERE admin_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS audit_log_admin_idx ON audit_log (admin_id);
+CREATE INDEX IF NOT EXISTS product_reports_user_idx ON product_reports (user_id);
+CREATE INDEX IF NOT EXISTS wa_log_created_idx ON wa_log (created_at);
 
 -- 🔒 حارس الرصيد: يمنع أي تعديل مباشر على الرصيد خارج دالة المحفظة
 CREATE OR REPLACE FUNCTION guard_balance() RETURNS trigger AS $$

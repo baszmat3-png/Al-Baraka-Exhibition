@@ -37,14 +37,21 @@
     return data;
   }
 
-  /* تصغير الصورة قبل الرفع (أقصى عرض 1600) */
-  async function uploadImage(file) {
-    const bmp = await createImageBitmap(file);
-    const scale = Math.min(1, 1600 / bmp.width);
+  /* تصغير الصورة قبل الرفع: نسخة كاملة (≤1600px) + مصغّرة للقوائم (≤400px)، بصيغة WebP (وJPEG إن لم يدعمها المتصفح) */
+  async function encodeImage(bmp, maxSide, q) {
+    const scale = Math.min(1, maxSide / Math.max(bmp.width, bmp.height));
     const c = document.createElement('canvas'); c.width = Math.round(bmp.width * scale); c.height = Math.round(bmp.height * scale);
     c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
-    const blob = await new Promise((r) => c.toBlob(r, 'image/jpeg', 0.85));
-    return (await api('/admin/images', { method: 'POST', body: blob })).url;
+    let blob = await new Promise((r) => c.toBlob(r, 'image/webp', q));
+    if (!blob || blob.type !== 'image/webp') blob = await new Promise((r) => c.toBlob(r, 'image/jpeg', q + 0.05));
+    return blob;
+  }
+  async function uploadImage(file) {
+    const bmp = await createImageBitmap(file);
+    const full = await encodeImage(bmp, 1600, 0.8);
+    const url = (await api('/admin/images', { method: 'POST', body: full })).url;
+    try { await api(url.replace('/img/', '/admin/images/') + '/thumb', { method: 'POST', body: await encodeImage(bmp, 400, 0.72) }); } catch (_) { /* المصغّر اختياري */ }
+    return url;
   }
   function pickFiles(multiple) {
     return new Promise((resolve) => {

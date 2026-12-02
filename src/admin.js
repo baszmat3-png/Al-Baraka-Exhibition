@@ -41,6 +41,11 @@ r.get('/stats', wrap(async (req, res) => {
 }));
 
 /* ---------- الصور ---------- */
+r.post('/images/:id/thumb', express.raw({ type: ['image/jpeg', 'image/webp'], limit: '300kb' }), wrap(async (req, res) => {
+  if (!Buffer.isBuffer(req.body) || !req.body.length) throw bad('صورة غير صالحة');
+  await query('UPDATE images SET thumb = $1, thumb_mime = $2 WHERE id = $3', [req.body, req.headers['content-type'], Number(req.params.id)]);
+  res.json({ ok: true });
+}));
 r.post('/images', express.raw({ type: ['image/jpeg', 'image/png', 'image/webp', 'image/gif'], limit: '6mb' }), wrap(async (req, res) => {
   if (!Buffer.isBuffer(req.body) || !req.body.length) throw bad('أرسل صورة (jpg/png/webp)');
   const { rows } = await query('INSERT INTO images (mime, data) VALUES ($1,$2) RETURNING id', [req.headers['content-type'], req.body]);
@@ -64,7 +69,7 @@ r.get('/products', wrap(async (req, res) => {
     (SELECT count(*)::int FROM product_reports r WHERE r.product_id = p.id) AS reports,
     (SELECT string_agg(r.reason, ' | ' ORDER BY r.id DESC) FROM product_reports r WHERE r.product_id = p.id) AS report_reasons
     FROM products p LEFT JOIN users u ON u.id = p.owner_id
-    ORDER BY (p.approval = 'pending') DESC NULLS LAST, p.sort, p.id DESC`);
+    ORDER BY (p.approval = 'pending') DESC NULLS LAST, p.sort, p.id DESC LIMIT 1000`);
   res.json(rows);
 }));
 

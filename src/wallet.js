@@ -57,11 +57,16 @@ async function applyTx(client, { userId, amount, type, note = null, ref = null, 
 /** فحص سلامة المحافظ: يطابق الرصيد مع مجموع الحركات ويتحقق من التواقيع */
 async function integrityCheck() {
   const problems = [];
-  const users = await query('SELECT id, name, phone, balance FROM users ORDER BY id');
+  // استعلامان فقط بدل استعلام لكل مستخدم (كان N+1)
+  const [users, txs] = await Promise.all([
+    query('SELECT id, name, phone, balance FROM users ORDER BY id'),
+    query('SELECT * FROM wallet_tx ORDER BY user_id, id')
+  ]);
+  const byUser = new Map();
+  for (const r of txs.rows) { if (!byUser.has(r.user_id)) byUser.set(r.user_id, []); byUser.get(r.user_id).push(r); }
   for (const u of users.rows) {
-    const t = await query('SELECT * FROM wallet_tx WHERE user_id = $1 ORDER BY id', [u.id]);
     let running = 0;
-    for (const r of t.rows) {
+    for (const r of byUser.get(u.id) || []) {
       running += toCents(r.amount);
       if (running !== toCents(r.balance_after)) problems.push({ user: u.id, tx: r.id, issue: 'تسلسل الرصيد غير متطابق' });
       const expected = sign({ ...r, created_at: new Date(r.created_at).toISOString() });
