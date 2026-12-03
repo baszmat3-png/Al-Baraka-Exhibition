@@ -302,7 +302,8 @@ const PORT = process.env.PORT || 3000;
   require('./src/whatsapp').startReminderLoop();
   require('./src/push').startPushLoop();
   // إبقاء السيرفر مستيقظاً على خطة Render المجانية (تنام بعد 15 دقيقة بلا زيارات فيتأخر أول فتح ~دقيقة)
-  if (process.env.RENDER_EXTERNAL_URL && process.env.KEEP_AWAKE !== 'off') {
+  // متوقف افتراضياً لتوفير ساعات Render المجانية؛ فعّله بوضع KEEP_AWAKE=on
+  if (process.env.RENDER_EXTERNAL_URL && process.env.KEEP_AWAKE === 'on') {
     setInterval(() => { fetch(process.env.RENDER_EXTERNAL_URL + '/health').catch(() => {}); }, 10 * 60 * 1000).unref();
   }
   // صور توضيحية من ويكيميديا كومنز للمنتجات بلا صور — مرة واحدة عند أول تشغيل
