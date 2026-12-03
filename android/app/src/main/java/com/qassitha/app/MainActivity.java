@@ -23,6 +23,20 @@ import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.FrameLayout;
+import android.widget.ImageView;
+import android.widget.LinearLayout;
+import android.widget.ProgressBar;
+import android.widget.TextView;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
+import android.content.res.ColorStateList;
+import android.view.Gravity;
+import android.animation.ObjectAnimator;
+import android.animation.ValueAnimator;
+import android.os.Handler;
+import android.os.Looper;
+import java.net.HttpURLConnection;
+import java.net.URL;
 import android.webkit.JavascriptInterface;
 import android.os.CancellationSignal;
 
@@ -51,6 +65,12 @@ public class MainActivity extends Activity {
     private WebView web;
     private ValueCallback<Uri[]> fileCallback;
     private String appHost;
+    // واجهة البداية: تظهر حتى يستيقظ السيرفر وتكتمل الصفحة الأولى (بدل صفحة Render أثناء الخمول)
+    private View splash;
+    private TextView splashStatus;
+    private volatile boolean serverReady = false;
+    private boolean splashHidden = false;
+    private final Handler ui = new Handler(Looper.getMainLooper());
 
     @SuppressLint("SetJavaScriptEnabled")
     @Override
@@ -59,7 +79,7 @@ public class MainActivity extends Activity {
         appHost = Uri.parse(BuildConfig.APP_URL).getHost();
 
         FrameLayout root = new FrameLayout(this);
-        root.setBackgroundColor(Color.parseColor("#F3F4F6"));
+        root.setBackgroundColor(Color.parseColor("#0B1F3A")); // بلون واجهة البداية حتى تختفي
         // Android 15: التطبيق يُرسم خلف أشرطة النظام، نضيف هوامش بقدرها
         root.setOnApplyWindowInsetsListener((v, insets) -> {
             int top, bottom, left, right;
@@ -77,6 +97,8 @@ public class MainActivity extends Activity {
         web = new WebView(this);
         web.setLayoutParams(new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         root.addView(web);
+        splash = buildSplash();
+        root.addView(splash);
         setContentView(root);
 
         WebSettings s = web.getSettings();
@@ -105,6 +127,12 @@ public class MainActivity extends Activity {
                 if (request.isForMainFrame()) {
                     view.loadUrl("file:///android_asset/offline.html");
                 }
+            }
+
+            @Override
+            public void onPageFinished(WebView view, String url) {
+                super.onPageFinished(view, url);
+                if (url != null && !url.startsWith("about:")) hideSplash();
             }
         });
 
@@ -139,8 +167,10 @@ public class MainActivity extends Activity {
         String openPath = getIntent() != null ? getIntent().getStringExtra("path") : null;
         if (savedInstanceState != null && openPath == null) {
             web.restoreState(savedInstanceState);
+            hideSplash();
         } else {
-            web.loadUrl(BuildConfig.APP_URL + (openPath != null && openPath.startsWith("#/") ? "/" + openPath : BuildConfig.START_PATH));
+            final String target = BuildConfig.APP_URL + (openPath != null && openPath.startsWith("#/") ? "/" + openPath : BuildConfig.START_PATH);
+            wakeServerThenLoad(target);
         }
         setupPush();
     }
@@ -225,6 +255,118 @@ public class MainActivity extends Activity {
                     }
                 }
             });
+    }
+
+    /** نوقظ السيرفر بطلب خفيف (/health) ونبقي واجهة البداية ظاهرة حتى يرد بـ JSON، ثم نفتح الصفحة */
+    private void wakeServerThenLoad(final String target) {
+        ui.postDelayed(() -> { if (!serverReady && splashStatus != null) splashStatus.setText("جارٍ تشغيل الخادم… قد يستغرق ذلك دقيقة"); }, 4000);
+        new Thread(() -> {
+            long until = System.currentTimeMillis() + 120000;
+            while (System.currentTimeMillis() < until) {
+                HttpURLConnection c = null;
+                try {
+                    c = (HttpURLConnection) new URL(BuildConfig.APP_URL + "/health").openConnection();
+                    c.setConnectTimeout(8000); c.setReadTimeout(15000);
+                    c.setRequestProperty("Accept", "application/json");
+                    String ct = c.getContentType();
+                    if (c.getResponseCode() == 200 && ct != null && ct.contains("json")) { serverReady = true; break; }
+                } catch (Exception ignored) {
+                } finally { if (c != null) c.disconnect(); }
+                try { Thread.sleep(1500); } catch (InterruptedException e) { break; }
+            }
+            ui.post(() -> web.loadUrl(target));
+        }).start();
+    }
+
+    private int dp(float v) { return Math.round(v * getResources().getDisplayMetrics().density); }
+
+    private View buildSplash() {
+        FrameLayout box = new FrameLayout(this);
+        GradientDrawable bg = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+                new int[]{Color.parseColor("#0B1F3A"), Color.parseColor("#13315C"), Color.parseColor("#0A1A33")});
+        box.setBackground(bg);
+        box.setClickable(true);
+        box.setLayoutParams(new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+        col.setGravity(Gravity.CENTER_HORIZONTAL);
+        FrameLayout.LayoutParams cp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER);
+        cp.bottomMargin = dp(40);
+        box.addView(col, cp);
+
+        // الشعار داخل دائرة بيضاء بإطار ذهبي
+        FrameLayout ring = new FrameLayout(this);
+        GradientDrawable ringBg = new GradientDrawable();
+        ringBg.setShape(GradientDrawable.OVAL);
+        ringBg.setColor(Color.parseColor("#1A3A66"));
+        ringBg.setStroke(dp(3), Color.parseColor("#C9A86A"));
+        ring.setBackground(ringBg);
+        col.addView(ring, new LinearLayout.LayoutParams(dp(220), dp(220)));
+        FrameLayout disc = new FrameLayout(this);
+        GradientDrawable discBg = new GradientDrawable();
+        discBg.setShape(GradientDrawable.OVAL);
+        discBg.setColor(Color.parseColor("#F7F5EE"));
+        discBg.setStroke(dp(2), Color.parseColor("#E7D7B0"));
+        disc.setBackground(discBg);
+        ring.addView(disc, new FrameLayout.LayoutParams(dp(190), dp(190), Gravity.CENTER));
+        ImageView logo = new ImageView(this);
+        logo.setImageResource(R.drawable.splash_logo);
+        logo.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        disc.addView(logo, new FrameLayout.LayoutParams(dp(150), dp(150), Gravity.CENTER));
+        ObjectAnimator pulse = ObjectAnimator.ofFloat(ring, "alpha", 1f, 0.82f);
+        pulse.setDuration(1100); pulse.setRepeatMode(ValueAnimator.REVERSE); pulse.setRepeatCount(ValueAnimator.INFINITE); pulse.start();
+
+        TextView name = new TextView(this);
+        name.setText(getString(R.string.app_name));
+        name.setTextColor(Color.parseColor("#E3C27A"));
+        name.setTextSize(36);
+        name.setTypeface(Typeface.DEFAULT_BOLD);
+        name.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams np = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        np.topMargin = dp(34);
+        col.addView(name, np);
+
+        TextView hello = new TextView(this);
+        hello.setText("أهلاً بك في " + getString(R.string.app_name));
+        hello.setTextColor(Color.parseColor("#CBD5E1"));
+        hello.setTextSize(19);
+        hello.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams hp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        hp.topMargin = dp(14);
+        col.addView(hello, hp);
+
+        // شريط تحميل ذهبي وحالة في الأسفل
+        LinearLayout bottom = new LinearLayout(this);
+        bottom.setOrientation(LinearLayout.VERTICAL);
+        bottom.setGravity(Gravity.CENTER_HORIZONTAL);
+        FrameLayout.LayoutParams bp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+        bp.bottomMargin = dp(70);
+        box.addView(bottom, bp);
+        ProgressBar bar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        bar.setIndeterminate(true);
+        bar.setIndeterminateTintList(ColorStateList.valueOf(Color.parseColor("#C9A86A")));
+        bar.setProgressBackgroundTintList(ColorStateList.valueOf(Color.parseColor("#2A4670")));
+        bottom.addView(bar, new LinearLayout.LayoutParams(dp(180), dp(6)));
+        splashStatus = new TextView(this);
+        splashStatus.setText("جارٍ التحميل…");
+        splashStatus.setTextColor(Color.parseColor("#94A3B8"));
+        splashStatus.setTextSize(13);
+        splashStatus.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        sp.topMargin = dp(12);
+        bottom.addView(splashStatus, sp);
+        return box;
+    }
+
+    private void hideSplash() {
+        if (splashHidden || splash == null) return;
+        splashHidden = true;
+        splash.animate().alpha(0f).setDuration(350).withEndAction(() -> {
+            splash.setVisibility(View.GONE);
+            View root = (View) splash.getParent();
+            if (root != null) root.setBackgroundColor(Color.parseColor("#F3F4F6"));
+        }).start();
     }
 
     private void sendToWeb(String fn, String value) {
